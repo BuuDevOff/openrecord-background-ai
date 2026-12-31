@@ -148,7 +148,7 @@ fn without_a_model_the_picture_stays_and_the_user_is_told_once() {
     host.ping();
     assert_eq!(host.notified.len(), 1, "{:?}", host.notified);
     let text = &host.notified[0];
-    assert!(text.contains("No model is installed") && text.contains("Aucun modèle"));
+    assert!(text.contains("lacks model.onnx, model.json") && text.contains("Pas de modèle"));
     assert!(host.folder.join("settings.json").is_file());
     host.stop();
 }
@@ -189,7 +189,7 @@ fn it_ends_when_openrecord_is_gone() {
     let mut host = Host::start("gone", &[], &["video-filter"]);
     // Without the right to notify, it logs.
     host.filter(scene(SIZE, (0.5, 0.5)));
-    assert!(matches!(host.read(), PluginMessage::Log { text } if text.contains("No model")));
+    assert!(matches!(host.read(), PluginMessage::Log { text } if text.starts_with("No model")));
     drop(host.input.take());
     assert!(host.child.wait().unwrap().success());
 }

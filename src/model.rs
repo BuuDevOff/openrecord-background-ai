@@ -46,8 +46,8 @@ pub struct Mask {
 /// Why there is no model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoModel {
-    /// A file is not there.
-    Missing,
+    /// These files are not there.
+    Missing(Vec<&'static str>),
     /// One is there and cannot be used, and why.
     Unusable(String),
 }
@@ -82,7 +82,9 @@ impl ModelSource for ModelFolder {
 
     fn load(&self) -> Result<Box<dyn Segmenter>, NoModel> {
         let (Some((_, length)), Some(_)) = self.stamp() else {
-            return Err(NoModel::Missing);
+            let files = [MODEL_FILE, DESCRIPTION_FILE].into_iter();
+            let missing = files.filter(|file| stamp(&self.folder.join(file)).is_none());
+            return Err(NoModel::Missing(missing.collect()));
         };
         if length > LARGEST {
             return Err(NoModel::Unusable(format!("{MODEL_FILE} is over 256 MiB")));

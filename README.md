@@ -49,8 +49,8 @@ The model is loaded with the first source, and freed with the last.
 ## What it costs
 
 **Without a model**: this is the plugin's own work. The time of a model comes on
-top, on its own thread. Measured on 2026-12-31 on Windows 11 with
-`tests/speed.rs`, a release build and 290 pictures of a drawn person who moves,
+top, on its own thread. Measured on 2026-12-31 on Windows 11, on a
+Ryzen 7 7800X3D, with `tests/speed.rs`, a release build and 290 pictures of a drawn person who moves,
 **while other builds kept the computer busy**: the 99th percentiles say more about
 them than about the plugin. In milliseconds, median and 99th percentile.
 
@@ -97,8 +97,13 @@ engine.
   before.
 - The edge is fitted by brightness: it is less exact where the person and the
   background are as bright as each other.
+- A gap narrower than a pixel of the model's mask stays: in the pictures above, a
+  bit of the wall is left between the headphones and the face.
 - A filter can fail or be late, and OpenRecord then shows the source as it is. Do
   not count on this one to hide something.
+- `check.yml` cannot pass yet: the main branch of OpenRecord does not have the
+  plugin kit, and `Cargo.lock` was made with a local copy of it. Run
+  `cargo update -p openrecord-plugin-kit` once it is there.
 - Not tried: in the OpenRecord app, with a real camera, on Linux and on macOS.
 
 ## Build and test

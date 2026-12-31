@@ -5,12 +5,13 @@ mod common;
 mod tiny_model;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use background_ai::filter::{Done, Filter, Notice};
-use background_ai::model::{ModelFolder, ModelSource, NoModel, OnnxSegmenter, Segmenter};
-use background_ai::settings::{Background, Settings};
+use background_ai::model::{Mask, ModelFolder, ModelSource, NoModel, OnnxSegmenter, Segmenter};
+use background_ai::settings::{Background, Settings, Stamp};
 use background_ai::small::Rgb;
 use common::{at, scene, PERSON};
 
@@ -38,12 +39,56 @@ impl Drop for Folder {
     }
 }
 
+/// The model of a folder, which counts the times it is freed.
+struct Watched {
+    folder: ModelFolder,
+    freed: Arc<AtomicUsize>,
+}
+
+impl ModelSource for Watched {
+    fn stamp(&self) -> (Stamp, Stamp) {
+        self.folder.stamp()
+    }
+
+    fn load(&self) -> Result<Box<dyn Segmenter>, NoModel> {
+        let model = self.folder.load()?;
+        let freed = Arc::clone(&self.freed);
+        Ok(Box::new(Loaded { model, freed }))
+    }
+}
+
+/// The model of the plugin, and what counts when it goes.
+struct Loaded {
+    model: Box<dyn Segmenter>,
+    freed: Arc<AtomicUsize>,
+}
+
+impl Segmenter for Loaded {
+    fn input_size(&self, picture: (usize, usize), long: usize) -> (usize, usize) {
+        self.model.input_size(picture, long)
+    }
+
+    fn segment(&mut self, picture: &Rgb) -> Result<Mask, String> {
+        self.model.segment(picture)
+    }
+}
+
+impl Drop for Loaded {
+    fn drop(&mut self) {
+        self.freed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 #[test]
 fn a_real_onnx_file_is_loaded_run_and_unloaded() {
     let folder = Folder::new("whole");
     folder.write("model.onnx", tiny_model::onnx(192, 192, false));
     folder.write("model.json", tiny_model::description(192, 192, false));
-    let model = Arc::new(ModelFolder::new(folder.0.clone()));
+    let freed = Arc::new(AtomicUsize::new(0));
+    let model = Arc::new(Watched {
+        folder: ModelFolder::new(folder.0.clone()),
+        freed: Arc::clone(&freed),
+    });
     let settings = Settings {
         background: Background::Color,
         color: [1, 2, 3],
@@ -59,8 +104,13 @@ fn a_real_onnx_file_is_loaded_run_and_unloaded() {
     );
     assert_eq!(at(&picture, SIZE.0, 192, 180), PERSON);
     assert_eq!(at(&picture, SIZE.0, 600, 180), [1, 2, 3, 255]);
+    assert_eq!(freed.load(Ordering::SeqCst), 0);
     filter.end(0);
-    assert!(!filter.works());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while freed.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the model was not freed");
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 #[test]
@@ -88,9 +138,10 @@ fn a_folder_without_a_model_or_with_a_wrong_one_says_so() {
     let folder = Folder::new("wrong");
     let model = ModelFolder::new(folder.0.clone());
     let why = || model.load().err().unwrap();
-    assert_eq!(why(), NoModel::Missing);
+    let both = vec!["model.onnx", "model.json"];
+    assert_eq!(why(), NoModel::Missing(both));
     folder.write("model.onnx", b"not a model at all");
-    assert_eq!(why(), NoModel::Missing, "without its description");
+    assert_eq!(why(), NoModel::Missing(vec!["model.json"]));
     folder.write("model.json", "{}");
     assert!(matches!(why(), NoModel::Unusable(why) if why.starts_with("model.json")));
     folder.write("model.json", tiny_model::description(192, 192, false));
@@ -110,10 +161,12 @@ fn a_model_put_there_later_is_found() {
     let model = Arc::new(ModelFolder::new(folder.0.clone()));
     let mut filter = Filter::new(&folder.0, model, Settings::default());
     let mut one = |time| filter_one(&mut filter, time);
-    assert_eq!(
-        one(1),
-        (Done::Untouched, vec![Notice::NoModel(NoModel::Missing)])
-    );
+    let (done, notices) = one(1);
+    assert_eq!(done, Done::Untouched);
+    assert!(matches!(
+        notices[..],
+        [Notice::NoModel(NoModel::Missing(_))]
+    ));
     assert_eq!(one(2), (Done::Untouched, vec![]));
     folder.write("model.onnx", tiny_model::onnx(192, 192, false));
     folder.write("model.json", tiny_model::description(192, 192, false));

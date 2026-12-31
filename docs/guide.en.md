@@ -66,7 +66,7 @@ hardly changes, the last mask is used again and the model does nothing.
 
 | Text | What to do |
 |---|---|
-| No model is installed | there is nothing you did wrong: see the top of this page |
+| No model: the data folder lacks a file | there is nothing you did wrong: see the top of this page |
 | The model cannot be used | the text in brackets says why. Replace the files: the plugin tries again by itself |
 | No background picture is set, or it cannot be read | check `picture`. The color is shown meanwhile |
 | `settings.json`: value not taken | the settings named keep their first value |

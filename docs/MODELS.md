@@ -12,12 +12,14 @@ in this plugin, nor whether the engine runs the file.
 
 | Model | Author | License of the weights | File | Input | Speed its source gives |
 |---|---|---|---|---|---|
-| Selfie Segmentation, landscape | Google (MediaPipe) | Apache-2.0 [1][2] | 250 KB TFLite [2]; size of an ONNX conversion [3]: not found | 256 x 144 | 34.19 ms on the processor of a Pixel 6 [4] |
+| Selfie Segmentation, landscape | Google (MediaPipe) | Apache-2.0 [2] | 250 KB TFLite [2]; size of an ONNX conversion [3]: not found | 256 x 144 | 34.19 ms on the processor of a Pixel 6 [4] |
 | Selfie Segmentation, square | Google (MediaPipe) | Apache-2.0 [1] | 249 KB TFLite [1]; 462 KB ONNX, 251 KB in 16 bits [5] | 256 x 256 | 33.46 ms on the processor of a Pixel 6 [4] |
 | PP-HumanSeg, as OpenCV Zoo ships it | Baidu (PaddlePaddle), converted by OpenCV | Apache-2.0, "all files in this directory" [6] | 6.16 MB ONNX [7] | 192 x 192 [8] | not found for this file |
-| PP-HumanSegV2-Lite, portrait | Baidu (PaddlePaddle) | the page of the model does not say [9] | 5.4 MB, Paddle format [9] | 256 x 144 | 15.86 ms, one thread of a Snapdragon 855 [9] |
 | MODNet, portrait matting | Zhanghan Ke and others | Apache-2.0, "the code, models, and demos" [10] | 25.9 MB ONNX, 13 MB in 16 bits [11] | short side 512, sides multiples of 32 [12] | only words ("real-time"), no figure [10] |
 | BiRefNet lite | Peng Zheng and others | MIT [13] | 224 MB ONNX, 115 MB in 16 bits [14] | 1024 x 1024 | 93.8 ms for the Swin-T model as ONNX, on an A100 card [13] |
+
+Source [1] is the card of the square model as Google's ML Kit has it. The license
+of the landscape one is what its page [2] quotes from Google's own card.
 
 Limits their authors give:
 
@@ -34,13 +36,14 @@ Limits their authors give:
   adds that this is no legal advice [13]. It is made for single pictures, not for
   a camera.
 
-## Not to be used
+## Not to be used, or not clear enough
 
 | Model | Why |
 |---|---|
 | Robust Video Matting | GPL-3.0 [15] |
 | RMBG-2.0 (BRIA) | CC BY-NC 4.0: not for commercial use without a contract [16] |
 | The files Qualcomm made from Selfie Segmentation | the original is Apache-2.0, their files have a license of Qualcomm's own [17] |
+| PP-HumanSegV2-Lite, portrait (Baidu) | its page gives no license for the weights [9]. To be looked at again if one is found: 5.4 MB, 256 x 144, 15.86 ms on one thread of a Snapdragon 855 |
 | BEN2 | tagged MIT, but its page sends commercial users to the sales department [18]: not clear enough |
 
 ## Recommendation
@@ -53,12 +56,13 @@ Limits their authors give:
 2. **PP-HumanSeg of OpenCV Zoo** as the second choice, if the first misses too
    much. It is already an ONNX file, from a known project.
 3. **MODNet** for a later "best" choice. Its input holds about 13 times the
-   pixels of the first. It will need a graphics card, and so another engine.
+   pixels of the first: expect it to be much slower. No figure was found.
 
 For the first one, the ONNX files [3][5] were converted by the ONNX Community,
 whose pages do not say from which file or how. Better: take the TFLite file from
 Google and convert it here with a script that is kept, then compare both answers
-on a few pictures.
+on a few pictures. There is also a crate `tract-tflite` [23], of the same authors
+as the engine: it may read Google's file as it is. It was not tried.
 
 ### What approving means
 
@@ -79,12 +83,13 @@ Say yes to: the model, the address of the file, its size, its SHA-256. Then:
 | Engine | License | Runs | Why, or why not |
 |---|---|---|---|
 | **tract** 0.23 [19] | MIT or Apache-2.0 | on the processor | **Chosen.** Reads ONNX while the plugin runs, builds from crates.io, downloads nothing. |
-| candle | MIT or Apache-2.0 | processor, NVIDIA, Apple | Its ONNX part needs `protoc` installed on the computer that builds [20]. |
-| burn | MIT or Apache-2.0 | processor and graphics card | Turns an ONNX file into Rust code when the program is built [21]. It could run on the card of any maker once a model is chosen, but cannot read a file the user puts there. |
-| ONNX Runtime, by `ort` | MIT (runtime), MIT or Apache-2.0 (`ort`) | processor, and the card of any maker on Windows with DirectML | By default it **downloads a built library** (`download-binaries` [22]), which is not allowed here yet. `load-dynamic` takes a library put beside the program instead, which would have to be downloaded and packed all the same. |
+| candle | MIT or Apache-2.0 [24] | processor, NVIDIA cards [24] | Its ONNX part needs `protoc` installed on the computer that builds [20]. |
+| burn | MIT or Apache-2.0 [25] | processor, and the cards of NVIDIA, AMD, Intel and Apple [25] | Turns an ONNX file into Rust code when the program is built [21]. Good once a model is chosen, but it cannot read a file the user puts there. |
+| ONNX Runtime, by `ort` | MIT [26]; `ort` is MIT or Apache-2.0 [27] | processor, and on Windows any card with DirectX 12 through DirectML, which gets no new features any more [28] | By default it **downloads a built library** (`download-binaries` [22]), which is not allowed here yet. `load-dynamic` takes a library put beside the program instead, which would have to be downloaded and packed all the same. |
 
-The licenses of every crate tract brings were read with `cargo tree`: MIT,
-Apache-2.0, Zlib and Unicode, or a choice that holds one of them.
+The license of every crate the plugin is built from was read with `cargo tree`,
+tract's and the others': MIT, Apache-2.0, Zlib and Unicode, or a choice that holds
+one of them.
 
 The engine stands behind the trait `Segmenter` in `src/model.rs`: another one is
 one more `impl`.
@@ -141,3 +146,9 @@ classes are already between 0 and 1.
 20. [candle-onnx](https://github.com/huggingface/candle/tree/main/candle-onnx)
 21. [ONNX in burn](https://burn.dev/books/burn/onnx-import.html)
 22. [Features of ort](https://docs.rs/crate/ort/latest/features)
+23. [tract-tflite](https://docs.rs/crate/tract-tflite/latest)
+24. [candle](https://github.com/huggingface/candle)
+25. [burn](https://github.com/tracel-ai/burn)
+26. [ONNX Runtime](https://github.com/microsoft/onnxruntime)
+27. [ort](https://github.com/pykeio/ort)
+28. [DirectML in ONNX Runtime](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)

@@ -108,10 +108,14 @@ fn tell<R: Read, W: Write>(
 /// In English then in French: a plugin is not told the user's language.
 fn words(notice: &Notice) -> String {
     match notice {
-        Notice::NoModel(NoModel::Missing) => "No model is installed: the background is left as \
-             it is. The plugin's guide says more. / Aucun modèle n'est installé : l'arrière-plan \
-             reste tel quel. Le guide du plugin en dit plus."
-            .into(),
+        Notice::NoModel(NoModel::Missing(files)) => {
+            let files = files.join(", ");
+            format!(
+                "No model: the plugin's data folder lacks {files}. The background is left as it \
+                 is. / Pas de modèle : il manque {files} dans le dossier de données de \
+                 l'extension. L'arrière-plan reste tel quel."
+            )
+        }
         Notice::NoModel(NoModel::Unusable(why)) => format!(
             "The model cannot be used: the background is left as it is. / Le modèle est \
              inutilisable : l'arrière-plan reste tel quel. ({why})"
