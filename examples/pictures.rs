@@ -143,7 +143,7 @@ fn main() {
     let mut removed = through(Background::Transparent);
     // Transparency is shown as squares.
     for (n, pixel) in removed.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let light = (n % SIZE.0 / 24 + n / SIZE.0 / 24) % 2 == 0;
+        let light = (n % SIZE.0 / 24 + n / SIZE.0 / 24).is_multiple_of(2);
         let behind = if light { 70 } else { 45 };
         let alpha = u32::from(pixel[3]);
         for channel in &mut pixel[..3] {

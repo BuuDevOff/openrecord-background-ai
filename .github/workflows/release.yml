@@ -9,9 +9,6 @@ on:
     tags: ["v*"]
 permissions:
   contents: read
-env:
-  # The kit's packing tool, of the same version as the kit in Cargo.toml.
-  KIT: 2b6bfb653decdc04871dfebc7e3b8d13f854371e
 jobs:
   model:
     runs-on: ubuntu-22.04
@@ -54,7 +51,11 @@ jobs:
           test "v$(jq -r .plugin_version plugin.json)" = "$GITHUB_REF_NAME"
           grep -q "^version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
           grep -q "/download/$GITHUB_REF_NAME/" openrecord-listing.json
-      - run: cargo install --locked --git https://github.com/BuuDevOff/OpenRecord --rev "$KIT" openrecord-plugins --bin openrecord-plugin-pack
+      - name: The packing tool, of the commit of the kit in Cargo.lock
+        run: |
+          kit="$(grep -A 2 '^name = "openrecord-plugin-kit"' Cargo.lock | sed -n 's/^source = .*#\([0-9a-f]\{40\}\)"$/\1/p')"
+          test -n "$kit"
+          cargo install --locked --git https://github.com/BuuDevOff/OpenRecord --rev "$kit" openrecord-plugins --bin openrecord-plugin-pack
       - name: Pack and sign
         env:
           PUBLISHER_SEED: ${{ secrets.PUBLISHER_SEED }}

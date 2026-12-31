@@ -20,6 +20,8 @@ give it. It is not the answer of a model.
 - Sensitivity, feather, and three modes: performance, balanced, quality.
 - No picture leaves the computer. The plugin does not use the network.
 
+Needs OpenRecord with host API 0.1.3 or later. It was not tried in the app yet.
+
 User guide: [English](docs/guide.en.md), [français](docs/guide.fr.md).
 
 ## How it works

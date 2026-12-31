@@ -97,7 +97,11 @@ impl Segmenter for Running {
         if self.fails {
             return Err("made to fail".into());
         }
-        let off = if run % 2 == 0 { 0.0 } else { self.trembles };
+        let off = if run.is_multiple_of(2) {
+            0.0
+        } else {
+            self.trembles
+        };
         let pixels = picture.data.as_chunks::<3>().0;
         let orange = |&[red, _, blue]: &[u8; 3]| {
             let orange = (f32::from(red) - f32::from(blue)) / 200.0;
