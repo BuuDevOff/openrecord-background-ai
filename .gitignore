@@ -3,6 +3,5 @@ package/
 dist/
 *.seed
 *.orplugin
-# No model is part of this repository until one is approved: docs/MODELS.md.
-*.onnx
+# Only the converted model is kept: model/convert.py says where the original is.
 *.tflite

@@ -5,17 +5,21 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::compose::{background, blurred, compose, curve, Back, Room};
+use crate::compose::{background, blurred_with, compose_with, curve, Back, Room, Scratch};
 use crate::model::{ModelSource, NoModel};
 use crate::refine::Matte;
 use crate::settings::{stamp, Background, Settings, Stamp};
-use crate::small::{change, fitted, Change, Rgb};
+use crate::small::{change, fitted, Change, Rgb, Shrinker};
+use crate::spare;
 use crate::worker::{Job, Worker};
 
 /// The longest a picture waits for its own mask. OpenRecord shows the source
 /// as it is after half a second, still takes the picture when it comes, and
 /// stops a plugin that keeps one for 2 seconds.
 const PATIENCE: Duration = Duration::from_millis(1200);
+
+/// The most small pictures of before kept for a source.
+const SPARES: usize = 4;
 
 /// After a pause of this long, in microseconds, a picture may be the last for
 /// long: a picture that does not change comes once.
@@ -62,6 +66,10 @@ struct Source {
     room: Option<((u64, u64), Room)>,
     /// The background picture at the size of the source.
     picture: Option<Vec<u8>>,
+    shrinker: Shrinker,
+    /// Small pictures of before: the next one is made in one that nobody
+    /// holds any more. The thread of the model may still hold some.
+    spares: Vec<Arc<Rgb>>,
 }
 
 impl Source {
@@ -79,6 +87,8 @@ impl Source {
             seen_at: 0,
             room: None,
             picture: None,
+            shrinker: Shrinker::default(),
+            spares: Vec::with_capacity(SPARES),
         }
     }
 }
@@ -89,7 +99,11 @@ pub struct Filter {
     model: Arc<dyn ModelSource>,
     settings: Settings,
     curve: [u8; 256],
-    sources: BTreeMap<u32, Source>,
+    /// Each is taken out while its picture is worked on.
+    sources: BTreeMap<u32, Option<Source>>,
+    /// Memory for the drawing, and the matte of a source without one yet.
+    scratch: Scratch,
+    nothing: Matte,
     worker: Option<Worker>,
     /// The model that failed, not tried again until it changes.
     failed: Option<(Stamp, Stamp)>,
@@ -111,6 +125,8 @@ impl Filter {
             curve: curve(&settings),
             settings,
             sources: BTreeMap::new(),
+            scratch: Scratch::default(),
+            nothing: Matte::nothing(),
             worker: None,
             failed: None,
             picture: None,
@@ -126,7 +142,7 @@ impl Filter {
         self.curve = curve(&settings);
         self.settings = settings;
         self.picture = stamp(&self.picture_file());
-        for source in self.sources.values_mut() {
+        for source in self.sources.values_mut().flatten() {
             source.again = true;
             source.room = None;
             source.picture = None;
@@ -145,7 +161,7 @@ impl Filter {
         let picture = stamp(&self.picture_file());
         if picture != self.picture {
             self.picture = picture;
-            for source in self.sources.values_mut() {
+            for source in self.sources.values_mut().flatten() {
                 source.picture = None;
             }
         }
@@ -167,6 +183,8 @@ impl Filter {
         self.sources.remove(&source);
         if self.sources.is_empty() {
             self.worker = None;
+            self.scratch = Scratch::default();
+            spare::clear();
         } else if let Some(worker) = &self.worker {
             worker.end(source);
         }
@@ -179,7 +197,7 @@ impl Filter {
         }
         let settings = &self.settings;
         let count = u32::try_from(self.sources.len()).unwrap_or(u32::MAX).max(1);
-        let mut source = match self.sources.remove(&id) {
+        let mut source = match self.sources.entry(id).or_default().take() {
             Some(source) if source.size == size => source,
             // The numbers go on: an answer still to come is of the old size.
             Some(source) => Source::new(size, source.number + 1),
@@ -189,7 +207,26 @@ impl Filter {
             .worker
             .get_or_insert_with(|| Worker::start(Arc::clone(&self.model)));
         let long = settings.mode.long_side().max(settings.inference_size);
-        let small = Arc::new(Rgb::shrunk(rgba, size, fitted(size, long)));
+        // In the memory of a small picture that the model is done with.
+        let to = fitted(size, long);
+        if source.given.is_none() && source.spares.is_empty() {
+            // All of them at once: the thread of the model may hold several
+            // when it is late, and none is asked for after the first picture.
+            let spare = || Rgb {
+                width: 0,
+                height: 0,
+                data: Vec::with_capacity(to.0 * to.1 * 3),
+            };
+            source.spares.extend((0..SPARES).map(|_| Arc::new(spare())));
+        }
+        let free = source
+            .spares
+            .iter()
+            .position(|spare| Arc::strong_count(spare) == 1);
+        let mut small = free.map_or_else(Arc::default, |at| source.spares.swap_remove(at));
+        if let Some(made) = Arc::get_mut(&mut small) {
+            source.shrinker.shrink(rgba, size, to, made);
+        }
 
         let given = source.given.as_deref();
         let changed = given.map_or(Change::Cut, |given| change(given, &small));
@@ -205,7 +242,10 @@ impl Filter {
         let give = urgent || (due && wanted);
         if give {
             source.number += 1;
-            source.given = Some(Arc::clone(&small));
+            let old = source.given.replace(Arc::clone(&small));
+            source
+                .spares
+                .extend(old.filter(|_| source.spares.len() < SPARES));
             source.given_at = time_us;
             source.again = false;
             let job = Job {
@@ -247,34 +287,39 @@ impl Filter {
         if let Some(answer) = answer {
             source.settled = answer.settled;
             source.took = answer.took;
-            source.matte = Some((answer.number, answer.matte));
+            if let Some((_, old)) = source.matte.replace((answer.number, answer.matte)) {
+                worker.recycle(old);
+            }
         }
-        let still = changed == Change::None || give;
-        self.draw(&mut source, &small, still, rgba);
+        self.draw(&mut source, &small, rgba);
         let done = match source.matte {
             Some(_) => Done::Filtered,
             None => Done::Covered,
         };
-        self.sources.insert(id, source);
+        if !give && source.spares.len() < SPARES {
+            source.spares.push(small);
+        }
+        if let Some(place) = self.sources.get_mut(&id) {
+            *place = Some(source);
+        }
         done
     }
 
-    /// Draw the picture over what is chosen. `still` says that `small` is, or
-    /// hardly differs from, the one last given to the model.
-    fn draw(&mut self, source: &mut Source, small: &Rgb, still: bool, rgba: &mut [u8]) {
-        let nothing = Matte::nothing();
+    /// Draw the picture, whose small one is `small`, over what is chosen.
+    fn draw(&mut self, source: &mut Source, small: &Rgb, rgba: &mut [u8]) {
         // Without a mask yet, the room is not shown for a moment.
         let (number, matte) = match &source.matte {
             Some((number, matte)) => (*number, matte.as_ref()),
-            None => (0, &nothing),
+            None => (0, &self.nothing),
         };
+        let scratch = &mut self.scratch;
         let size = source.size;
         let color = Back::Color(self.settings.color);
         match self.settings.background {
             Background::Transparent => {
-                compose(rgba, size, matte, &self.curve, Back::Nothing);
+                compose_with(rgba, size, matte, &self.curve, Back::Nothing, scratch);
             }
-            Background::Color => compose(rgba, size, matte, &self.curve, color),
+            Background::Color => compose_with(rgba, size, matte, &self.curve, color, scratch),
             Background::Picture => {
                 if source.picture.is_none() {
                     // An empty one stands for the one that cannot be read:
@@ -288,17 +333,33 @@ impl Filter {
                     Some([]) | None => color,
                     Some(picture) => Back::Picture(picture),
                 };
-                compose(rgba, size, matte, &self.curve, back);
+                compose_with(rgba, size, matte, &self.curve, back, &mut self.scratch);
             }
             Background::Blur => {
                 let key = (source.number, number);
-                let kept = source.room.take();
-                let room = match kept.filter(|(of, _)| still && *of == key) {
-                    Some((_, room)) => room,
-                    None => blurred(small, &small.luma(), matte, self.settings.blur),
+                let room = match source.room.take() {
+                    // The room is out of focus: it is worked out again with
+                    // each picture the model is given and each new mask, not
+                    // with each picture.
+                    Some((of, room)) if of == key => room,
+                    old => {
+                        let luma = small.luma();
+                        let old = old.map(|(_, room)| room);
+                        let blur = self.settings.blur;
+                        let room = blurred_with(small, &luma, matte, blur, scratch, old);
+                        spare::give(luma);
+                        room
+                    }
                 };
-                compose(rgba, size, matte, &self.curve, Back::Blurred(&room));
-                source.room = still.then_some((key, room));
+                compose_with(
+                    rgba,
+                    size,
+                    matte,
+                    &self.curve,
+                    Back::Blurred(&room),
+                    scratch,
+                );
+                source.room = Some((key, room));
             }
         }
     }

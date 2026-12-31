@@ -1,8 +1,10 @@
 //! Small pictures: what the model sees, and what tells whether a picture
 //! changed.
 
+use crate::spare::{self, Lerps};
+
 /// A picture of three bytes a pixel, red first.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rgb {
     pub width: usize,
     pub height: usize,
@@ -29,14 +31,90 @@ impl Rgb {
     ///
     /// When `rgba` is shorter than its size says, or `to` is empty.
     #[must_use]
-    pub fn shrunk(rgba: &[u8], (width, height): (usize, usize), to: (usize, usize)) -> Self {
-        let columns = places(width, to.0);
-        let rows = places(height, to.1);
-        let mut data = Vec::with_capacity(to.0 * to.1 * 3);
-        for row in rows.as_chunks::<SAMPLES>().0 {
+    pub fn shrunk(rgba: &[u8], size: (usize, usize), to: (usize, usize)) -> Self {
+        let mut small = Self::default();
+        Shrinker::default().shrink(rgba, size, to, &mut small);
+        small
+    }
+
+    /// The same picture at another size, for the input of a model.
+    #[must_use]
+    pub fn resized(&self, to: (usize, usize)) -> Self {
+        let mut made = Self::default();
+        self.resize_into(to, &mut made);
+        made
+    }
+
+    /// [`Self::resized`] in the memory of `into`.
+    pub fn resize_into(&self, to: (usize, usize), into: &mut Self) {
+        (into.width, into.height) = to;
+        into.data.clear();
+        if to == (self.width, self.height) {
+            into.data.extend_from_slice(&self.data);
+            return;
+        }
+        let columns = lerps(self.width, to.0);
+        into.data.reserve(to.0 * to.1 * 3);
+        for &(y, below, t) in lerps(self.height, to.1).iter() {
+            let line = |y: usize| &self.data[y * self.width * 3..][..self.width * 3];
+            let (top, bottom) = (line(y), line(below));
+            for &(x, right, s) in columns.iter() {
+                for channel in 0..3 {
+                    let at = |line: &[u8], x: usize| f32::from(line[x * 3 + channel]);
+                    let upper = mix(at(top, x), at(top, right), s);
+                    let lower = mix(at(bottom, x), at(bottom, right), s);
+                    into.data.push(byte(mix(upper, lower, t)));
+                }
+            }
+        }
+    }
+
+    /// The brightness of each pixel, 0 to 1.
+    #[must_use]
+    pub fn luma(&self) -> Vec<f32> {
+        let pixels = self.data.as_chunks::<3>().0;
+        let mut plane = spare::plane(pixels.len());
+        plane.extend(pixels.iter().map(|&[r, g, b]| luma(r, g, b)));
+        plane
+    }
+}
+
+/// Makes the pictures of a source small. The places it reads are worked out
+/// once for a size.
+#[derive(Debug, Default)]
+pub struct Shrinker {
+    sizes: ((usize, usize), (usize, usize)),
+    columns: Vec<usize>,
+    rows: Vec<usize>,
+}
+
+impl Shrinker {
+    /// `rgba`, of `size`, made `to` large, in the memory of `into`. Each
+    /// pixel is the mean of up to 3 x 3 pixels spread over its place.
+    ///
+    /// # Panics
+    ///
+    /// When `rgba` is shorter than its size says, or `to` is empty.
+    pub fn shrink(
+        &mut self,
+        rgba: &[u8],
+        size: (usize, usize),
+        to: (usize, usize),
+        into: &mut Rgb,
+    ) {
+        if self.sizes != (size, to) {
+            self.sizes = (size, to);
+            places(size.0, to.0, &mut self.columns);
+            places(size.1, to.1, &mut self.rows);
+        }
+        let width = size.0;
+        (into.width, into.height) = to;
+        into.data.clear();
+        into.data.reserve(to.0 * to.1 * 3);
+        for row in self.rows.as_chunks::<SAMPLES>().0 {
             let lines: [&[u8]; SAMPLES] =
                 std::array::from_fn(|n| &rgba[row[n] * width * 4..][..width * 4]);
-            for column in columns.as_chunks::<SAMPLES>().0 {
+            for column in self.columns.as_chunks::<SAMPLES>().0 {
                 let mut sum = [0_u32; 3];
                 for line in lines {
                     for &x in column {
@@ -47,48 +125,9 @@ impl Rgb {
                     }
                 }
                 #[expect(clippy::cast_possible_truncation, reason = "a mean of bytes")]
-                data.extend(sum.map(|sum| ((sum + 4) / 9) as u8));
+                into.data.extend(sum.map(|sum| ((sum + 4) / 9) as u8));
             }
         }
-        Self {
-            width: to.0,
-            height: to.1,
-            data,
-        }
-    }
-
-    /// The same picture at another size, for the input of a model.
-    #[must_use]
-    pub fn resized(&self, to: (usize, usize)) -> Self {
-        if to == (self.width, self.height) {
-            return self.clone();
-        }
-        let columns = lerps(self.width, to.0);
-        let mut data = Vec::with_capacity(to.0 * to.1 * 3);
-        for (y, below, t) in lerps(self.height, to.1) {
-            let line = |y: usize| &self.data[y * self.width * 3..][..self.width * 3];
-            let (top, bottom) = (line(y), line(below));
-            for &(x, right, s) in &columns {
-                for channel in 0..3 {
-                    let at = |line: &[u8], x: usize| f32::from(line[x * 3 + channel]);
-                    let upper = mix(at(top, x), at(top, right), s);
-                    let lower = mix(at(bottom, x), at(bottom, right), s);
-                    data.push(byte(mix(upper, lower, t)));
-                }
-            }
-        }
-        Self {
-            width: to.0,
-            height: to.1,
-            data,
-        }
-    }
-
-    /// The brightness of each pixel, 0 to 1.
-    #[must_use]
-    pub fn luma(&self) -> Vec<f32> {
-        let pixels = self.data.as_chunks::<3>().0;
-        pixels.iter().map(|&[r, g, b]| luma(r, g, b)).collect()
     }
 }
 
@@ -105,12 +144,13 @@ pub fn luma(red: u8, green: u8, blue: u8) -> f32 {
 /// One channel, such as a mask, at another size.
 #[must_use]
 pub fn stretched(plane: &[f32], from: (usize, usize), to: (usize, usize)) -> Vec<f32> {
+    let mut out = spare::plane(to.0 * to.1);
     if from == to {
-        return plane.to_vec();
+        out.extend_from_slice(plane);
+        return out;
     }
     let columns = lerps(from.0, to.0);
-    let mut out = Vec::with_capacity(to.0 * to.1);
-    for (y, below, t) in lerps(from.1, to.1) {
+    for &(y, below, t) in lerps(from.1, to.1).iter() {
         let (top, bottom) = (&plane[y * from.0..], &plane[below * from.0..]);
         out.extend(columns.iter().map(|&(x, right, s)| {
             mix(
@@ -132,16 +172,18 @@ pub fn stretched(plane: &[f32], from: (usize, usize), to: (usize, usize)) -> Vec
     reason = "sides of pictures, never negative here"
 )]
 #[must_use]
-pub fn lerps(from: usize, to: usize) -> Vec<(usize, usize, f32)> {
-    let step = from as f32 / to as f32;
-    let last = from - 1;
-    (0..to)
-        .map(|n| {
-            let at = ((n as f32 + 0.5) * step - 0.5).clamp(0.0, last as f32);
-            let first = at as usize;
-            (first, (first + 1).min(last), at - first as f32)
-        })
-        .collect()
+pub fn lerps(from: usize, to: usize) -> Lerps {
+    spare::lerps(from, to, || {
+        let step = from as f32 / to as f32;
+        let last = from - 1;
+        (0..to)
+            .map(|n| {
+                let at = ((n as f32 + 0.5) * step - 0.5).clamp(0.0, last as f32);
+                let first = at as usize;
+                (first, (first + 1).min(last), at - first as f32)
+            })
+            .collect()
+    })
 }
 
 #[inline]
@@ -161,9 +203,10 @@ fn byte(value: f32) -> u8 {
 }
 
 /// The three places read for each of `to` pixels made from `from`.
-fn places(from: usize, to: usize) -> Vec<usize> {
+fn places(from: usize, to: usize, into: &mut Vec<usize>) {
     let place = |n: usize| ((2 * n + 1) * from / (2 * to * SAMPLES)).min(from - 1);
-    (0..to * SAMPLES).map(place).collect()
+    into.clear();
+    into.extend((0..to * SAMPLES).map(place));
 }
 
 /// How a picture differs from an earlier one.
@@ -182,6 +225,8 @@ const SQUARE: usize = 16;
 const CHANGED: u32 = 3;
 /// The one that counts as another picture.
 const OTHER: u32 = 32;
+/// The most squares across: a small picture is 2,048 pixels wide at most.
+const MOST_SQUARES: usize = 2048 / SQUARE;
 
 /// How `new` differs from `old`. Square by square, so that a hand that moves
 /// counts though the rest is still.
@@ -190,30 +235,38 @@ pub fn change(old: &Rgb, new: &Rgb) -> Change {
     if (old.width, old.height) != (new.width, new.height) {
         return Change::Cut;
     }
-    let across = new.width.div_ceil(SQUARE);
-    let down = new.height.div_ceil(SQUARE);
-    let mut sums = vec![(0_u32, 0_u32); across * down];
-    let stride = new.width * 3;
-    let lines = old
+    // A row of squares at a time, each square a sum of bytes: whole numbers
+    // in a short loop, which the compiler turns into wide instructions.
+    let width = new.width;
+    let stride = width * 3;
+    let rows = old
         .data
-        .chunks_exact(stride)
-        .zip(new.data.chunks_exact(stride));
-    for (y, (old, new)) in lines.enumerate() {
-        let squares = old.chunks(SQUARE * 3).zip(new.chunks(SQUARE * 3));
-        for (x, (old, new)) in squares.enumerate() {
-            let differences = old.iter().zip(new).map(|(a, b)| u32::from(a.abs_diff(*b)));
-            let (sum, count) = &mut sums[y / SQUARE * across + x];
-            *sum += differences.sum::<u32>();
-            *count += u32::try_from(new.len()).unwrap_or(u32::MAX);
+        .chunks(stride * SQUARE)
+        .zip(new.data.chunks(stride * SQUARE));
+    let (mut squares, mut changed, mut other) = (0, 0, 0);
+    let mut sums = [0_u32; MOST_SQUARES];
+    for (old, new) in rows {
+        let across = new.len().min(stride).div_ceil(SQUARE * 3).min(MOST_SQUARES);
+        sums[..across].fill(0);
+        for (old, new) in old.chunks_exact(stride).zip(new.chunks_exact(stride)) {
+            let parts = old.chunks(SQUARE * 3).zip(new.chunks(SQUARE * 3));
+            for (sum, (old, new)) in sums.iter_mut().zip(parts) {
+                let differences = old.iter().zip(new).map(|(a, b)| u32::from(a.abs_diff(*b)));
+                *sum += differences.sum::<u32>();
+            }
+        }
+        let lines = u32::try_from(new.len() / stride).unwrap_or(u32::MAX);
+        for (x, sum) in sums[..across].iter().enumerate() {
+            let wide = (width - x * SQUARE).min(SQUARE);
+            let count = u32::try_from(wide * 3).unwrap_or(u32::MAX) * lines;
+            squares += 1;
+            changed += usize::from(*sum > CHANGED * count);
+            other += usize::from(*sum > OTHER * count);
         }
     }
-    let over = |limit: u32| {
-        let over = sums.iter().filter(|(sum, count)| *sum > limit * count);
-        over.count()
-    };
-    if over(OTHER) * 5 > sums.len() * 3 {
+    if other * 5 > squares * 3 {
         Change::Cut
-    } else if over(CHANGED) > 0 {
+    } else if changed > 0 {
         Change::Some
     } else {
         Change::None

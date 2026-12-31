@@ -2,6 +2,7 @@
 //! and one that moves with the picture follows at once.
 
 use crate::refine::boxed;
+use crate::spare::{self, give};
 
 /// The longest a mask takes to settle, in seconds, at full smoothing.
 const SLOWEST: f32 = 0.4;
@@ -50,15 +51,18 @@ impl Steady {
             #[expect(clippy::cast_precision_loss, reason = "a small picture")]
             let light = changes.clone().sum::<f32>() / luma.len().max(1) as f32;
             let light = light.clamp(-FLICKER, FLICKER);
-            let moves: Vec<f32> = changes.map(|change| (change - light).abs()).collect();
+            let mut each = spare::plane(luma.len());
+            each.extend(changes.map(|change| (change - light).abs()));
             // What is around a pixel that moved moved too.
-            let moves = boxed(&moves, size, 2);
+            let moves = boxed(&each, size, 2);
+            give(each);
             for ((new, old), moved) in mask.iter_mut().zip(&self.mask).zip(&moves) {
                 let follow = ((moved - NOISE) / MOVED).min(1.0).max(calm);
                 let steadied = old + (*new - old) * follow;
                 settled &= (*new - steadied).abs() < SETTLED;
                 *new = steadied;
             }
+            give(moves);
         }
         self.size = size;
         self.time_us = time_us;

@@ -3,6 +3,7 @@
 //! is where the fine edges come from.
 
 use crate::small::{stretched, Rgb};
+use crate::spare::{self, give};
 
 /// How flat a place has to be for its brightness to say nothing of an edge.
 const FLAT: f32 = 4e-4;
@@ -22,19 +23,39 @@ impl Matte {
     /// of the model's own covers.
     #[must_use]
     pub fn fitted(mask: &[f32], picture: &Rgb, luma: &[f32], coarse: usize, edges: bool) -> Self {
+        Self::fitted_in(mask, picture, luma, coarse, edges, None)
+    }
+
+    /// [`Self::fitted`] in the memory of `recycled`, a matte nobody needs.
+    #[must_use]
+    pub fn fitted_in(
+        mask: &[f32],
+        picture: &Rgb,
+        luma: &[f32],
+        coarse: usize,
+        edges: bool,
+        recycled: Option<Self>,
+    ) -> Self {
         let size = (picture.width, picture.height);
-        let planes = if edges {
+        let mut planes = recycled.map_or_else(Vec::new, |matte| matte.planes);
+        planes.clear();
+        if edges {
             // Larger, more of the room around the person mixes in.
             let radius = coarse.max(1);
             let mean = |plane: &[f32]| boxed(plane, size, radius);
-            let times = |a: &[f32], b: &[f32]| -> Vec<f32> {
-                a.iter().zip(b).map(|(a, b)| a * b).collect()
+            // The mean of the product of two planes; the product goes back.
+            let mean_of = |a: &[f32], b: &[f32]| {
+                let mut product = spare::plane(a.len());
+                product.extend(a.iter().zip(b).map(|(a, b)| a * b));
+                let mean = mean(&product);
+                give(product);
+                mean
             };
             let (mean_luma, mean_mask) = (mean(luma), mean(mask));
-            let both = mean(&times(luma, mask));
-            let square = mean(&times(luma, luma));
-            let mut slope = Vec::with_capacity(mask.len());
-            let mut base = Vec::with_capacity(mask.len());
+            let both = mean_of(luma, mask);
+            let square = mean_of(luma, luma);
+            let mut slope = spare::plane(mask.len());
+            let mut base = spare::plane(mask.len());
             for n in 0..mask.len() {
                 let together = both[n] - mean_luma[n] * mean_mask[n];
                 let alone = (square[n] - mean_luma[n] * mean_luma[n]).max(0.0);
@@ -42,12 +63,18 @@ impl Matte {
                 slope.push(fitted);
                 base.push(mean_mask[n] - fitted * mean_luma[n]);
             }
-            let (slope, base) = (mean(&slope), mean(&base));
-            slope.into_iter().zip(base).map(|(a, b)| [a, b]).collect()
+            let (mean_slope, mean_base) = (mean(&slope), mean(&base));
+            planes.extend(mean_slope.iter().zip(&mean_base).map(|(a, b)| [*a, *b]));
+            for plane in [
+                mean_luma, mean_mask, both, square, slope, base, mean_slope, mean_base,
+            ] {
+                give(plane);
+            }
         } else {
             let soft = boxed(mask, size, coarse / 2);
-            soft.into_iter().map(|value| [0.0, value]).collect()
-        };
+            planes.extend(soft.iter().map(|value| [0.0, *value]));
+            give(soft);
+        }
         Self {
             width: size.0,
             height: size.1,
@@ -84,10 +111,13 @@ impl Matte {
 /// it, cut at the borders. The time does not depend on the radius.
 #[must_use]
 pub fn boxed(plane: &[f32], (width, height): (usize, usize), radius: usize) -> Vec<f32> {
+    let mut out = spare::plane(plane.len());
     if radius == 0 || plane.is_empty() {
-        return plane.to_vec();
+        out.extend_from_slice(plane);
+        return out;
     }
-    let mut across = vec![0.0; plane.len()];
+    let mut across = spare::plane(plane.len());
+    across.resize(plane.len(), 0.0);
     let lines = plane
         .chunks_exact(width)
         .zip(across.chunks_exact_mut(width));
@@ -104,7 +134,8 @@ pub fn boxed(plane: &[f32], (width, height): (usize, usize), radius: usize) -> V
         }
     }
     // Whole lines at a time: the memory is read in order.
-    let mut sums = vec![0.0; width];
+    let mut sums = spare::plane(width);
+    sums.resize(width, 0.0);
     let add = |sums: &mut [f32], y: usize, sign: f32| {
         let line = &across[y * width..][..width];
         for (sum, value) in sums.iter_mut().zip(line) {
@@ -114,7 +145,6 @@ pub fn boxed(plane: &[f32], (width, height): (usize, usize), radius: usize) -> V
     for y in 0..radius.min(height) {
         add(&mut sums, y, 1.0);
     }
-    let mut out = Vec::with_capacity(plane.len());
     for y in 0..height {
         if y + radius < height {
             add(&mut sums, y + radius, 1.0);
@@ -125,6 +155,8 @@ pub fn boxed(plane: &[f32], (width, height): (usize, usize), radius: usize) -> V
         let share = share(y, height, radius);
         out.extend(sums.iter().map(|sum| sum * share));
     }
+    give(across);
+    give(sums);
     out
 }
 

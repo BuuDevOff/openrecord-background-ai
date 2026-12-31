@@ -139,8 +139,32 @@ impl Drop for Host {
 }
 
 #[test]
-fn without_a_model_the_picture_stays_and_the_user_is_told_once() {
-    let mut host = Host::start("none", &[], &["video-filter", "notify"]);
+fn as_it_is_installed_it_finds_the_drawn_person() {
+    let settings: &[u8] = br##"{"background": "color", "color": "#0a141e"}"##;
+    let files = [("settings.json", settings)];
+    let mut host = Host::start("own", &files, &["video-filter", "notify"]);
+    let drawn = image::open("tests/reference/drawn.png").unwrap();
+    let size = (SIZE.0 as u32, SIZE.1 as u32);
+    let drawn = drawn.resize_exact(size.0, size.1, image::imageops::FilterType::Triangle);
+    let drawn = drawn.into_rgba8().into_raw();
+    let filtered = host.filter(drawn.clone());
+    // The face and the shirt stay, the shelves and the window go.
+    for (x, y) in [(160, 70), (160, 165)] {
+        assert_eq!(at(&filtered, SIZE.0, x, y), at(&drawn, SIZE.0, x, y));
+    }
+    for (x, y) in [(260, 60), (60, 60), (10, 170)] {
+        assert_eq!(at(&filtered, SIZE.0, x, y), [10, 20, 30, 255]);
+    }
+    assert!(host.notified.is_empty(), "{:?}", host.notified);
+    let license = std::fs::read_to_string(host.folder.join("MODEL-LICENSE.txt")).unwrap();
+    assert!(license.contains("Google") && license.contains("Apache License"));
+    host.stop();
+}
+
+#[test]
+fn with_half_a_model_the_picture_stays_and_the_user_is_told_once() {
+    let files: [(&str, &[u8]); 1] = [("model.onnx", b"a model without its description")];
+    let mut host = Host::start("half", &files, &["video-filter", "notify"]);
     for _ in 0..3 {
         let picture = scene(SIZE, (0.5, 0.5));
         assert_eq!(host.filter(picture.clone()), picture);
@@ -148,13 +172,12 @@ fn without_a_model_the_picture_stays_and_the_user_is_told_once() {
     host.ping();
     assert_eq!(host.notified.len(), 1, "{:?}", host.notified);
     let text = &host.notified[0];
-    assert!(text.contains("lacks model.onnx, model.json") && text.contains("Pas de modèle"));
-    assert!(host.folder.join("settings.json").is_file());
+    assert!(text.contains("a model without model.json") && text.contains("un modèle sans"));
     host.stop();
 }
 
 #[test]
-fn with_a_model_the_background_goes_and_the_settings_are_followed() {
+fn with_a_model_of_the_users_the_background_goes_and_the_settings_are_followed() {
     let onnx = tiny_model::onnx(192, 192, false);
     let description = tiny_model::description(192, 192, false);
     let files: [(&str, &[u8]); 3] = [
@@ -186,10 +209,13 @@ fn with_a_model_the_background_goes_and_the_settings_are_followed() {
 
 #[test]
 fn it_ends_when_openrecord_is_gone() {
-    let mut host = Host::start("gone", &[], &["video-filter"]);
+    let files: [(&str, &[u8]); 1] = [("model.onnx", b"half")];
+    let mut host = Host::start("gone", &files, &["video-filter"]);
     // Without the right to notify, it logs.
     host.filter(scene(SIZE, (0.5, 0.5)));
-    assert!(matches!(host.read(), PluginMessage::Log { text } if text.starts_with("No model")));
+    assert!(
+        matches!(host.read(), PluginMessage::Log { text } if text.contains("without model.json"))
+    );
     drop(host.input.take());
     assert!(host.child.wait().unwrap().success());
 }

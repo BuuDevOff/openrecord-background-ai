@@ -1,8 +1,5 @@
 # A tag such as v1.0.0 builds the plugin for each system, packs them into one
 # .orplugin file, and publishes it with the pictures of the listing.
-#
-# NOTHING IS PUBLISHED YET: the plugin waits for a model (docs/MODELS.md). The
-# first job stops the release as long as no model is built into the program.
 name: release
 on:
   push:
@@ -10,15 +7,7 @@ on:
 permissions:
   contents: read
 jobs:
-  model:
-    runs-on: ubuntu-22.04
-    steps:
-      - name: No release without an approved model
-        run: |
-          echo "No model is approved yet: see docs/MODELS.md." >&2
-          exit 1
   build:
-    needs: model
     strategy:
       matrix:
         include:

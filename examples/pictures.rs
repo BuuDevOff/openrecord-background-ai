@@ -1,6 +1,5 @@
-//! Draws the pictures of the listing: a scene drawn for them, through the
-//! plugin's own code. The mask does not come from a model, there is none yet:
-//! it is the shape of the drawn person, given at the size a model would give.
+//! Draws the pictures of the listing: a scene drawn for them, through the plugin
+//! with its own model, as a camera's picture goes. Nothing is retouched.
 //!
 //! cargo run --release --example pictures
 
@@ -8,15 +7,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use background_ai::filter::{Done, Filter};
-use background_ai::model::{Mask, ModelSource, NoModel, Segmenter};
-use background_ai::settings::{Background, Settings, Stamp};
-use background_ai::small::{stretched, Rgb};
+use background_ai::model::ModelFolder;
+use background_ai::settings::{Background, Settings};
+use background_ai::small::Rgb;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Tree};
 
 const SIZE: (usize, usize) = (1280, 720);
-/// The size of the mask given.
-const COARSE: (usize, usize) = (192, 108);
 
 const ROOM: &str = r##"
 <rect width="1280" height="720" fill="#b9a58c"/>
@@ -70,36 +67,6 @@ fn draw(inside: &str, (width, height): (u32, u32)) -> Pixmap {
     pixmap
 }
 
-/// Gives the drawn person's own shape, whatever the picture.
-struct Drawn;
-
-impl ModelSource for Drawn {
-    fn stamp(&self) -> (Stamp, Stamp) {
-        (None, None)
-    }
-
-    fn load(&self) -> Result<Box<dyn Segmenter>, NoModel> {
-        Ok(Box::new(Drawn))
-    }
-}
-
-impl Segmenter for Drawn {
-    fn input_size(&self, _: (usize, usize), _: usize) -> (usize, usize) {
-        COARSE
-    }
-
-    fn segment(&mut self, _: &Rgb) -> Result<Mask, String> {
-        let person = draw(PERSON, (SIZE.0 as u32, SIZE.1 as u32));
-        let shape = person.pixels().iter().map(|p| f32::from(p.alpha()) / 255.0);
-        let shape: Vec<f32> = shape.collect();
-        Ok(Mask {
-            width: COARSE.0,
-            height: COARSE.1,
-            data: stretched(&shape, SIZE, COARSE),
-        })
-    }
-}
-
 fn save(rgba: &[u8], (width, height): (usize, usize), name: &str) {
     let file = Path::new("listing").join(name);
     let kind = image::ExtendedColorType::Rgba8;
@@ -133,7 +100,11 @@ fn main() {
             picture: "dusk.png".into(),
             ..Settings::default()
         };
-        let mut filter = Filter::new(&folder, Arc::new(Drawn), settings);
+        let mut filter = Filter::new(
+            &folder,
+            Arc::new(ModelFolder::new(folder.clone())),
+            settings,
+        );
         let mut picture = camera.clone();
         assert_eq!(filter.filter(0, 1, SIZE, &mut picture), Done::Filtered);
         picture

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::model::{ModelSource, NoModel, Segmenter};
 use crate::refine::Matte;
 use crate::small::{stretched, Rgb};
+use crate::spare::give;
 use crate::steady::Steady;
 
 /// A picture to find the person in.
@@ -58,6 +59,8 @@ struct State {
     places: BTreeMap<u32, Place>,
     failed: Option<NoModel>,
     stop: bool,
+    /// A matte a source does not show any more, for the thread to use again.
+    spare: Option<Arc<Matte>>,
 }
 
 #[derive(Default)]
@@ -133,6 +136,12 @@ impl Worker {
         drop(self.shared.done.wait_timeout_while(state, patience, waits));
     }
 
+    /// Hand back a matte that is not shown any more: its memory serves the
+    /// next one.
+    pub fn recycle(&self, matte: Arc<Matte>) {
+        self.shared.lock().spare = Some(matte);
+    }
+
     /// Why the thread ended by itself.
     #[must_use]
     pub fn failed(&self) -> Option<NoModel> {
@@ -155,6 +164,7 @@ impl Drop for Worker {
 fn work(shared: &Shared, model: &dyn ModelSource) -> Result<(), NoModel> {
     let mut segmenter = model.load()?;
     let mut steadied: BTreeMap<u32, Steady> = BTreeMap::new();
+    let mut kept = Kept::default();
     let mut last = 0;
     loop {
         let (source, job) = {
@@ -175,10 +185,22 @@ fn work(shared: &Shared, model: &dyn ModelSource) -> Result<(), NoModel> {
         };
         last = source;
         let steady = steadied.entry(source).or_default();
-        let answer = answer(segmenter.as_mut(), steady, &job).map_err(NoModel::Unusable)?;
+        let answer =
+            answer(segmenter.as_mut(), steady, &job, &mut kept).map_err(NoModel::Unusable)?;
         // A source that ended meanwhile has no place any more.
-        if let Some(place) = shared.lock().places.get_mut(&source) {
-            place.answer = Some(answer);
+        let unseen = match shared.lock().places.get_mut(&source) {
+            Some(place) => place.answer.replace(answer),
+            None => Some(answer),
+        };
+        // An answer nobody took, or a matte given back: its memory is used again.
+        let back = shared.lock().spare.take();
+        for matte in [unseen.map(|answer| answer.matte), back]
+            .into_iter()
+            .flatten()
+        {
+            if let Ok(matte) = Arc::try_unwrap(matte) {
+                kept.matte = Some(matte);
+            }
         }
         shared.done.notify_all();
     }
@@ -193,12 +215,31 @@ fn next(places: &mut BTreeMap<u32, Place>, last: u32) -> Option<(u32, Job)> {
     Some((source, job))
 }
 
+/// What the thread keeps from one picture to the next.
+#[derive(Default)]
+struct Kept {
+    /// The picture at the size the model takes.
+    input: Rgb,
+    /// A matte that no source shows any more.
+    matte: Option<Matte>,
+}
+
 /// From a picture to a mask fitted to it.
-fn answer(segmenter: &mut dyn Segmenter, steady: &mut Steady, job: &Job) -> Result<Answer, String> {
+fn answer(
+    segmenter: &mut dyn Segmenter,
+    steady: &mut Steady,
+    job: &Job,
+    kept: &mut Kept,
+) -> Result<Answer, String> {
     let began = Instant::now();
     let size = (job.picture.width, job.picture.height);
     let input = segmenter.input_size(size, job.long);
-    let said = segmenter.segment(&job.picture.resized(input))?;
+    let said = if input == size {
+        segmenter.segment(&job.picture)?
+    } else {
+        job.picture.resize_into(input, &mut kept.input);
+        segmenter.segment(&kept.input)?
+    };
     let mut mask = stretched(&said.data, (said.width, said.height), size);
     let luma = job.picture.luma();
     if job.fresh {
@@ -209,7 +250,11 @@ fn answer(segmenter: &mut dyn Segmenter, steady: &mut Steady, job: &Job) -> Resu
         .0
         .div_ceil(said.width)
         .max(size.1.div_ceil(said.height));
-    let matte = Matte::fitted(&mask, &job.picture, &luma, coarse, job.edges);
+    let recycled = kept.matte.take();
+    let matte = Matte::fitted_in(&mask, &job.picture, &luma, coarse, job.edges, recycled);
+    give(mask);
+    give(luma);
+    give(said.data);
     Ok(Answer {
         number: job.number,
         matte: Arc::new(matte),

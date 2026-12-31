@@ -15,5 +15,6 @@ pub mod refine;
 pub mod serve;
 pub mod settings;
 pub mod small;
+pub mod spare;
 pub mod steady;
 pub mod worker;

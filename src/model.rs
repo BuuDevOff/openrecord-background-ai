@@ -1,9 +1,9 @@
 //! The model that finds the person, behind [`Segmenter`], and the one engine
 //! there is for it: tract, which runs ONNX files on the processor.
 //!
-//! No model comes with the plugin yet (`docs/MODELS.md`). It takes the one
-//! the user put in its data folder: `model.onnx`, and `model.json`, which
-//! says how to talk to it.
+//! The plugin holds Google's Selfie Segmentation (`docs/MODELS.md`). A user who
+//! wants another puts it in the data folder: `model.onnx`, and `model.json`,
+//! which says how to talk to it.
 
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -15,10 +15,35 @@ use tract_onnx::prelude::*;
 
 use crate::settings::{stamp, Stamp};
 use crate::small::Rgb;
+use crate::spare::{self, give};
 
 /// The two files of a model.
 pub const MODEL_FILE: &str = "model.onnx";
 pub const DESCRIPTION_FILE: &str = "model.json";
+
+/// Google's Selfie Segmentation, landscape, made an ONNX file by
+/// `model/convert.py`.
+const OWN_MODEL: &[u8] = include_bytes!("../model/selfie_segmenter_landscape.onnx");
+
+/// How to talk to it.
+const OWN_DESCRIPTION: Description = Description {
+    input: InputDescription {
+        layout: Layout::Nchw,
+        width: 256,
+        height: 144,
+        multiple_of: None,
+        mean: [0.0; 3],
+        std: [1.0; 3],
+    },
+    output: OutputDescription {
+        layout: Layout::Nchw,
+        channel: 0,
+        activation: Activation::None,
+    },
+};
+
+/// Who made it and under which license: for the user to have with it.
+pub const OWN_LICENSE: &str = include_str!("../model/LICENSE.txt");
 
 /// The largest model read, in bytes.
 const LARGEST: u64 = 256 * 1024 * 1024;
@@ -46,8 +71,8 @@ pub struct Mask {
 /// Why there is no model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoModel {
-    /// These files are not there.
-    Missing(Vec<&'static str>),
+    /// Of the two files of a model of the user's, this one is not there.
+    Missing(&'static str),
     /// One is there and cannot be used, and why.
     Unusable(String),
 }
@@ -61,7 +86,7 @@ pub trait ModelSource: Send + Sync {
     fn load(&self) -> Result<Box<dyn Segmenter>, NoModel>;
 }
 
-/// The model the user put in the data folder.
+/// The model the user put in the data folder, or the plugin's own without one.
 #[derive(Debug)]
 pub struct ModelFolder {
     folder: PathBuf,
@@ -81,10 +106,14 @@ impl ModelSource for ModelFolder {
     }
 
     fn load(&self) -> Result<Box<dyn Segmenter>, NoModel> {
-        let (Some((_, length)), Some(_)) = self.stamp() else {
-            let files = [MODEL_FILE, DESCRIPTION_FILE].into_iter();
-            let missing = files.filter(|file| stamp(&self.folder.join(file)).is_none());
-            return Err(NoModel::Missing(missing.collect()));
+        let length = match self.stamp() {
+            (None, None) => {
+                let own = OnnxSegmenter::load(OWN_MODEL, OWN_DESCRIPTION);
+                return Ok(Box::new(own.map_err(NoModel::Unusable)?));
+            }
+            (None, Some(_)) => return Err(NoModel::Missing(MODEL_FILE)),
+            (Some(_), None) => return Err(NoModel::Missing(DESCRIPTION_FILE)),
+            (Some((_, length)), Some(_)) => length,
         };
         if length > LARGEST {
             return Err(NoModel::Unusable(format!("{MODEL_FILE} is over 256 MiB")));
@@ -252,8 +281,8 @@ impl OnnxSegmenter {
         let pixels = picture.data.as_chunks::<3>().0;
         let (width, height) = (picture.width, picture.height);
         let numbers = picture.data.len();
-        let mut data = Vec::with_capacity(numbers);
-        match layout {
+        let mut data = spare::plane(numbers);
+        let tensor = match layout {
             Layout::Nchw => {
                 for (channel, table) in tables.iter().enumerate() {
                     data.extend(
@@ -270,7 +299,9 @@ impl OnnxSegmenter {
                 }
                 Tensor::from_shape(&[1, height, width, 3], &data)
             }
-        }
+        };
+        give(data);
+        tensor
     }
 
     /// The mask in what the model said.
@@ -320,10 +351,12 @@ impl OnnxSegmenter {
                 value.clamp(0.0, 1.0)
             }
         };
+        let mut mask = spare::plane(pixels);
+        mask.extend((0..pixels).map(value));
         Ok(Mask {
             width,
             height,
-            data: (0..pixels).map(value).collect(),
+            data: mask,
         })
     }
 }
@@ -353,8 +386,9 @@ impl Segmenter for OnnxSegmenter {
         let said = guarded(|| plan.run(tvec!(self.input(picture)?.into())))?;
         let said = said.first().ok_or("the model says nothing")?;
         let numbers = guarded(|| said.cast_to::<f32>())?;
-        let numbers = guarded(|| Ok(numbers.try_as_plain_ram()?.as_slice::<f32>()?.to_vec()))?;
-        self.mask(said.shape(), &numbers)
+        let plain = guarded(|| numbers.try_as_plain_ram())?;
+        let numbers = guarded(|| plain.as_slice::<f32>())?;
+        self.mask(said.shape(), numbers)
     }
 }
 

@@ -43,13 +43,15 @@ impl Mode {
         }
     }
 
-    /// The shortest time from one mask to the next, in microseconds.
+    /// The shortest time from one mask to the next, in microseconds. With a
+    /// camera at 30 pictures a second: every third picture, every other one,
+    /// each one. Between two masks the last one is drawn again.
     #[must_use]
     pub const fn interval_us(self) -> u64 {
         match self {
-            Self::Performance => 66_000,
-            Self::Balanced => 33_000,
-            Self::Quality => 16_000,
+            Self::Performance => 100_000,
+            Self::Balanced => 66_000,
+            Self::Quality => 33_000,
         }
     }
 
@@ -218,8 +220,13 @@ impl SettingsFile {
     #[must_use]
     pub fn of(folder: &Path) -> Self {
         let path = folder.join(FILE);
-        if !path.exists() {
-            let _ = fs::write(&path, FIRST);
+        // Only when there is none: one written meanwhile is never replaced.
+        let new = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path);
+        if let Ok(mut file) = new {
+            let _ = io::Write::write_all(&mut file, FIRST.as_bytes());
         }
         Self { path, seen: None }
     }

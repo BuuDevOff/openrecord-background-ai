@@ -1,10 +1,12 @@
-//! The engine of the plugin, tract, with a tiny ONNX model made here.
+//! The engine of the plugin, tract: with the plugin's own model, held against
+//! what Google's runtime says of the same pictures, and with a tiny one made
+//! here.
 
 mod common;
 #[path = "common/tiny_model.rs"]
 mod tiny_model;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -134,14 +136,16 @@ fn a_model_of_any_size_is_given_the_shape_of_the_picture() {
 }
 
 #[test]
-fn a_folder_without_a_model_or_with_a_wrong_one_says_so() {
+fn half_a_model_or_a_wrong_one_says_so() {
     let folder = Folder::new("wrong");
     let model = ModelFolder::new(folder.0.clone());
     let why = || model.load().err().unwrap();
-    let both = vec!["model.onnx", "model.json"];
-    assert_eq!(why(), NoModel::Missing(both));
+    assert!(model.load().is_ok(), "the plugin has its own");
+    folder.write("model.json", "{}");
+    assert_eq!(why(), NoModel::Missing("model.onnx"));
+    std::fs::remove_file(folder.0.join("model.json")).unwrap();
     folder.write("model.onnx", b"not a model at all");
-    assert_eq!(why(), NoModel::Missing(vec!["model.json"]));
+    assert_eq!(why(), NoModel::Missing("model.json"));
     folder.write("model.json", "{}");
     assert!(matches!(why(), NoModel::Unusable(why) if why.starts_with("model.json")));
     folder.write("model.json", tiny_model::description(192, 192, false));
@@ -156,10 +160,11 @@ fn a_folder_without_a_model_or_with_a_wrong_one_says_so() {
 }
 
 #[test]
-fn a_model_put_there_later_is_found() {
+fn a_model_mended_later_is_found() {
     let folder = Folder::new("later");
     let model = Arc::new(ModelFolder::new(folder.0.clone()));
     let mut filter = Filter::new(&folder.0, model, Settings::default());
+    folder.write("model.onnx", b"half a model");
     let mut one = |time| filter_one(&mut filter, time);
     let (done, notices) = one(1);
     assert_eq!(done, Done::Untouched);
@@ -186,4 +191,43 @@ fn filter_one(filter: &mut Filter, time: u64) -> (Done, Vec<Notice>) {
         assert_eq!(picture, scene(SIZE, (0.5, 0.5)));
     }
     (done, filter.notices())
+}
+
+/// `model/reference.py` asked MediaPipe what the original file says of these
+/// pictures: a drawing of a person, plain shapes, and colors.
+#[test]
+fn the_model_says_what_the_original_does_in_googles_runtime() {
+    let folder = Folder::new("own");
+    let mut model = ModelFolder::new(folder.0.clone()).load().unwrap();
+    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reference");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(reference).unwrap() {
+        let file = entry.unwrap().path();
+        let name = file.file_stem().unwrap().to_str().unwrap();
+        let Some(name) = name.strip_suffix("-mask") else {
+            continue;
+        };
+        let picture = image::open(file.with_file_name(format!("{name}.png"))).unwrap();
+        let picture = picture.into_rgb8();
+        let size = (picture.width() as usize, picture.height() as usize);
+        assert_eq!(size, model.input_size((1920, 1080), 384));
+        let picture = Rgb {
+            width: size.0,
+            height: size.1,
+            data: picture.into_raw(),
+        };
+        let said = model.segment(&picture).unwrap();
+        assert_eq!((said.width, said.height), size);
+        let wanted = image::open(&file).unwrap().into_luma16().into_raw();
+        let off = said.data.iter().zip(&wanted);
+        let off: Vec<f32> = off
+            .map(|(said, wanted)| (said - f32::from(*wanted) / 65_535.0).abs())
+            .collect();
+        let most = off.iter().copied().fold(0.0, f32::max);
+        let mean = off.iter().sum::<f32>() / off.len() as f32;
+        println!("{name}: off by {mean:.6} on average, {most:.6} at most");
+        assert!(mean < 0.001 && most < 0.02, "{name}: {mean}, {most}");
+        seen += 1;
+    }
+    assert!(seen >= 3);
 }

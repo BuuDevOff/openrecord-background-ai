@@ -9,12 +9,15 @@ use openrecord_plugin_kit::protocol::{is_text, Call, MAX_TEXT_CHARS};
 use openrecord_plugin_kit::sdk::{Event, PluginSession, SdkError};
 
 use crate::filter::{Filter, Notice};
-use crate::model::{ModelSource, NoModel};
+use crate::model::{ModelSource, NoModel, OWN_LICENSE};
 use crate::settings::{Looked, Settings, SettingsFile};
 
 /// The same as in `plugin.json`: OpenRecord checks.
 pub const PLUGIN_ID: &str = "studio.openrecord.background-ai";
 pub const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Who made the model and under which license, written in the data folder.
+pub const LICENSE_FILE: &str = "MODEL-LICENSE.txt";
 
 /// Filter what OpenRecord hands over until it says to stop. The settings are
 /// in `folder`.
@@ -26,6 +29,12 @@ pub fn serve<R: Read, W: Write>(
 ) -> Result<(), SdkError> {
     let mut session = PluginSession::connect(input, output, PLUGIN_ID, PLUGIN_VERSION)?;
     let mut file = SettingsFile::of(folder);
+    // The license of the model goes with it. Without a right to write there,
+    // it is in the repository.
+    let license = folder.join(LICENSE_FILE);
+    if !license.exists() {
+        let _ = std::fs::write(license, OWN_LICENSE);
+    }
     let mut filter = Filter::new(folder, model, Settings::default());
     let mut told = BTreeSet::new();
     look(&mut file, &mut filter, &mut session, &mut told)?;
@@ -108,14 +117,11 @@ fn tell<R: Read, W: Write>(
 /// In English then in French: a plugin is not told the user's language.
 fn words(notice: &Notice) -> String {
     match notice {
-        Notice::NoModel(NoModel::Missing(files)) => {
-            let files = files.join(", ");
-            format!(
-                "No model: the plugin's data folder lacks {files}. The background is left as it \
-                 is. / Pas de modèle : il manque {files} dans le dossier de données de \
-                 l'extension. L'arrière-plan reste tel quel."
-            )
-        }
+        Notice::NoModel(NoModel::Missing(file)) => format!(
+            "The plugin's data folder holds a model without {file}. The background is left as \
+             it is. / Le dossier de données de l'extension contient un modèle sans {file}. \
+             L'arrière-plan reste tel quel."
+        ),
         Notice::NoModel(NoModel::Unusable(why)) => format!(
             "The model cannot be used: the background is left as it is. / Le modèle est \
              inutilisable : l'arrière-plan reste tel quel. ({why})"

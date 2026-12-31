@@ -8,6 +8,7 @@ use image::ImageReader;
 use crate::refine::{boxed, Matte};
 use crate::settings::Settings;
 use crate::small::{lerps, luma, mix, stretched, Rgb};
+use crate::spare::{self, give, Lerps};
 
 /// What stands behind the person.
 #[derive(Debug, Clone, Copy)]
@@ -83,13 +84,47 @@ fn ends(curve: &[u8; 256]) -> (f32, f32) {
 /// When `back` is not of the size it has to be.
 pub fn compose(
     rgba: &mut [u8],
-    (width, height): (usize, usize),
+    size: (usize, usize),
     matte: &Matte,
     curve: &[u8; 256],
     back: Back<'_>,
 ) {
+    compose_with(rgba, size, matte, curve, back, &mut Scratch::default());
+}
+
+/// What drawing needs, kept from one picture to the next.
+#[derive(Debug, Default)]
+pub struct Scratch {
+    stretches: Vec<(Range<usize>, usize, usize)>,
+    planes: Vec<[f32; 2]>,
+    kept: Vec<u8>,
+    room: RoomLine,
+    /// The picture at half the size, for the room out of focus.
+    half: Rgb,
+}
+
+/// [`compose`] in the memory of `scratch`.
+///
+/// # Panics
+///
+/// When `back` is not of the size it has to be.
+pub fn compose_with(
+    rgba: &mut [u8],
+    (width, height): (usize, usize),
+    matte: &Matte,
+    curve: &[u8; 256],
+    back: Back<'_>,
+    scratch: &mut Scratch,
+) {
+    let Scratch {
+        stretches,
+        planes,
+        kept,
+        room,
+        ..
+    } = scratch;
     let columns = lerps(matte.width, width);
-    let mut stretches: Vec<(Range<usize>, usize, usize)> = Vec::new();
+    stretches.clear();
     for (n, &(x, right, _)) in columns.iter().enumerate() {
         match stretches.last_mut() {
             Some((pixels, left, _)) if *left == x => pixels.end = n + 1,
@@ -97,13 +132,16 @@ pub fn compose(
         }
     }
     let (nothing, whole) = ends(curve);
-    let mut planes = vec![[0.0_f32; 2]; matte.width];
-    let mut kept = vec![0_u8; width];
-    let mut behind = Behind::new(back, (width, height));
+    planes.clear();
+    planes.resize(matte.width, [0.0_f32; 2]);
+    kept.clear();
+    kept.resize(width, 0_u8);
+    let mut behind = Behind::new(back, (width, height), std::mem::take(room));
+    let rows = lerps(matte.height, height);
     let lines = rgba.chunks_exact_mut(width * 4);
-    for ((n, line), (y, below, t)) in lines.enumerate().zip(lerps(matte.height, height)) {
+    for ((n, line), &(y, below, t)) in lines.enumerate().zip(rows.iter()) {
         let line = line.as_chunks_mut::<4>().0;
-        between(&matte.planes, matte.width, (y, below, t), &mut planes);
+        between(&matte.planes, matte.width, (y, below, t), planes);
         behind.line(n);
         let said = |(_, x, right): &(Range<usize>, usize, usize)| {
             // A mask is `slope` times 0 to 1, plus `base`.
@@ -136,6 +174,7 @@ pub fn compose(
             }
         }
     }
+    *room = behind.line;
 }
 
 /// What is behind the line being drawn.
@@ -144,22 +183,53 @@ struct Behind<'a> {
     width: usize,
     /// The number of the line.
     n: usize,
-    /// For a room out of focus: the place of each line and column in it, and
-    /// the line of it that is drawn.
-    rows: Vec<(usize, usize, f32)>,
-    columns: Vec<(usize, usize, f32)>,
-    room: Vec<[f32; 4]>,
+    /// For a room out of focus: the place in it of one line and one column in
+    /// four of the picture, and memory for its lines.
+    rows: Option<Lerps>,
+    columns: Option<Lerps>,
+    line: RoomLine,
 }
 
+/// Memory for the lines of the room: [`Behind`] has it while it draws.
+#[derive(Debug, Default)]
+struct RoomLine {
+    /// A line of the room as it is kept, small.
+    room: Vec<[f32; 4]>,
+    /// The same, a color for each four pixels of the picture, in 256ths.
+    coarse: Vec<[u32; 3]>,
+    /// Two lines of the picture four lines apart, and which they are.
+    drawn: [Vec<[u8; 3]>; 2],
+    held: [usize; 2],
+    /// The line being drawn, between those two.
+    wide: Vec<[u8; 3]>,
+}
+
+/// How much a pixel takes of the group of four after the one it leans on, in
+/// eighths, and whether it leans on the group before its own. The middle of
+/// a group is a pixel and a half from its start.
+const LEANS: [(bool, u32); 4] = [(true, 5), (true, 7), (false, 1), (false, 3)];
+
 impl<'a> Behind<'a> {
-    fn new(back: Back<'a>, (width, height): (usize, usize)) -> Self {
-        let (rows, columns, room) = match back {
-            Back::Blurred(room) => (
-                lerps(room.height, height),
-                lerps(room.width, width),
-                vec![[0.0; 4]; room.width],
-            ),
-            _ => Default::default(),
+    /// `line` is memory for the lines of the room.
+    fn new(back: Back<'a>, (width, height): (usize, usize), mut line: RoomLine) -> Self {
+        let (rows, columns) = match back {
+            Back::Blurred(room) => {
+                let groups = width.div_ceil(4);
+                line.room.clear();
+                line.room.resize(room.width, [0.0; 4]);
+                line.coarse.clear();
+                line.coarse.resize(groups, [0; 3]);
+                for drawn in line.drawn.iter_mut().chain([&mut line.wide]) {
+                    drawn.clear();
+                    drawn.resize(groups * 4, [0; 3]);
+                }
+                line.held = [usize::MAX; 2];
+                (
+                    Some(lerps(room.height, height.div_ceil(4))),
+                    Some(lerps(room.width, groups)),
+                )
+            }
+            _ => (None, None),
         };
         Self {
             back,
@@ -167,24 +237,81 @@ impl<'a> Behind<'a> {
             n: 0,
             rows,
             columns,
-            room,
+            line,
         }
     }
 
     /// Go to the line `n`.
+    ///
+    /// A room out of focus has nothing sharp in it. It is worked out for one
+    /// line in four and one pixel in four, and spread between them in whole
+    /// numbers: short loops without a table, which the compiler turns into
+    /// wide instructions. A side that is not a multiple of four stretches
+    /// the room by up to three pixels.
     fn line(&mut self, n: usize) {
         self.n = n;
-        if let Back::Blurred(room) = self.back {
-            between(&room.data, room.width, self.rows[n], &mut self.room);
+        let (Back::Blurred(room), Some(rows), Some(columns)) =
+            (self.back, &self.rows, &self.columns)
+        else {
+            return;
+        };
+        let (before, eighths) = LEANS[n % 4];
+        let last = rows.len() - 1;
+        let first = (n / 4).saturating_sub(usize::from(before)).min(last);
+        let second = (n / 4 + usize::from(!before)).min(last);
+        let line = &mut self.line;
+        // The lines go down: the second of one is the first of the next.
+        if line.held[0] != first && line.held[1] == first {
+            line.drawn.swap(0, 1);
+            line.held.swap(0, 1);
+        }
+        for (slot, wanted) in [first, second].into_iter().enumerate() {
+            if line.held[slot] == wanted {
+                continue;
+            }
+            line.held[slot] = wanted;
+            between(&room.data, room.width, rows[wanted], &mut line.room);
+            for (coarse, &(x, right, s)) in line.coarse.iter_mut().zip(columns.iter()) {
+                let [red, green, blue, _] = lerp(line.room[x], line.room[right], s);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a color, 0 to 255, in 256ths"
+                )]
+                let part = |value: f32| (value.clamp(0.0, 255.0) * 256.0) as u32;
+                *coarse = [part(red), part(green), part(blue)];
+            }
+            let end = line.coarse.len() - 1;
+            let groups = line.drawn[slot].as_chunks_mut::<4>().0;
+            for (k, group) in groups.iter_mut().enumerate() {
+                let near = [k.saturating_sub(1), k, (k + 1).min(end)].map(|k| line.coarse[k]);
+                for (pixel, (before, eighths)) in group.iter_mut().zip(LEANS) {
+                    let (a, b) = if before {
+                        (near[0], near[1])
+                    } else {
+                        (near[1], near[2])
+                    };
+                    #[expect(clippy::cast_possible_truncation, reason = "at most 255")]
+                    let mixed =
+                        |c: usize| ((a[c] * (8 - eighths) + b[c] * eighths + 1024) >> 11) as u8;
+                    *pixel = [mixed(0), mixed(1), mixed(2)];
+                }
+            }
+        }
+        let [above, below] = &line.drawn;
+        let bytes = above.as_flattened().iter().zip(below.as_flattened());
+        #[expect(clippy::cast_possible_truncation, reason = "eighths of bytes")]
+        let (near, far) = (8 - eighths as u16, eighths as u16);
+        for (byte, (above, below)) in line.wide.as_flattened_mut().iter_mut().zip(bytes) {
+            #[expect(clippy::cast_possible_truncation, reason = "at most 255")]
+            let mixed = ((u16::from(*above) * near + u16::from(*below) * far + 4) >> 3) as u8;
+            *byte = mixed;
         }
     }
 
-    /// The colors behind the pixels of the line from `start` on.
+    /// The colors of the room behind the pixels of the line from `start` on.
     fn blurred(&self, start: usize) -> impl Iterator<Item = [u8; 3]> + '_ {
-        self.columns[start..].iter().map(|&(x, right, s)| {
-            let [red, green, blue, _] = lerp(self.room[x], self.room[right], s);
-            [byte(red), byte(green), byte(blue)]
-        })
+        self.line.wide[start..].iter().copied()
     }
 
     fn picture(&self, picture: &'a [u8], start: usize) -> &'a [[u8; 3]] {
@@ -295,6 +422,27 @@ fn over(pixel: &mut [u8; 4], color: [u8; 3], kept: u8) {
 /// It is worked out at half the size: nothing of it is sharp.
 #[must_use]
 pub fn blurred(picture: &Rgb, luma: &[f32], matte: &Matte, strength: f32) -> Room {
+    blurred_with(
+        picture,
+        luma,
+        matte,
+        strength,
+        &mut Scratch::default(),
+        None,
+    )
+}
+
+/// [`blurred`] in the memory of `scratch` and of `recycled`, a room nobody
+/// needs.
+#[must_use]
+pub fn blurred_with(
+    picture: &Rgb,
+    luma: &[f32],
+    matte: &Matte,
+    strength: f32,
+    scratch: &mut Scratch,
+    recycled: Option<Room>,
+) -> Room {
     let size = (picture.width, picture.height);
     let half = (size.0.div_ceil(2), size.1.div_ceil(2));
     #[expect(
@@ -308,36 +456,52 @@ pub fn blurred(picture: &Rgb, luma: &[f32], matte: &Matte, strength: f32) -> Roo
     const LEAST: f32 = 0.002;
     let room = if (matte.width, matte.height) == size {
         let planes = matte.planes.iter().zip(luma);
-        let room: Vec<f32> = planes
-            .map(|([slope, base], luma)| (1.0 - (slope * luma + base).clamp(0.0, 1.0)) + LEAST)
-            .collect();
-        stretched(&room, size, half)
+        let mut room = spare::plane(luma.len());
+        room.extend(
+            planes
+                .map(|([slope, base], luma)| (1.0 - (slope * luma + base).clamp(0.0, 1.0)) + LEAST),
+        );
+        let small = stretched(&room, size, half);
+        give(room);
+        small
     } else {
-        vec![1.0; half.0 * half.1]
+        let mut room = spare::plane(half.0 * half.1);
+        room.resize(half.0 * half.1, 1.0);
+        room
     };
     let soften = |mut plane: Vec<f32>| {
         for _ in 0..3 {
-            plane = boxed(&plane, half, radius);
+            let softer = boxed(&plane, half, radius);
+            give(std::mem::replace(&mut plane, softer));
         }
         plane
     };
-    let picture = picture.resized(half);
-    let pixels = picture.data.as_chunks::<3>().0;
+    picture.resize_into(half, &mut scratch.half);
+    let pixels = scratch.half.data.as_chunks::<3>().0;
     let channel = |n: usize| {
-        let weighted = pixels.iter().zip(&room);
-        soften(weighted.map(|(p, room)| f32::from(p[n]) * room).collect())
+        let mut plane = spare::plane(pixels.len());
+        plane.extend(
+            pixels
+                .iter()
+                .zip(&room)
+                .map(|(p, room)| f32::from(p[n]) * room),
+        );
+        soften(plane)
     };
     let colors = [channel(0), channel(1), channel(2)];
     let room = soften(room);
-    let mixed = room.iter().enumerate();
-    let data = mixed.map(|(n, room)| {
+    let mut data = recycled.map_or_else(Vec::new, |room| room.data);
+    data.clear();
+    data.extend(room.iter().enumerate().map(|(n, room)| {
         let [red, green, blue] = [0, 1, 2].map(|channel| colors[channel][n] / room);
         [red, green, blue, 0.0]
-    });
+    }));
+    give(room);
+    colors.into_iter().for_each(give);
     Room {
         width: half.0,
         height: half.1,
-        data: data.collect(),
+        data,
     }
 }
 
@@ -531,5 +695,41 @@ mod tests {
         assert!(background(&file, SIZE).is_err());
         assert!(background(&folder.join("none.png"), SIZE).is_err());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_room_out_of_focus_is_spread_as_smoothly_as_pixel_by_pixel() {
+        // A slope each way: what is drawn is held against the exact value
+        // between the four nearest pixels of the room.
+        let (wide, high) = (16_usize, 9_usize);
+        let cells = (0..wide * high).map(|n| [(n % wide) as f32 * 8.0, (n / wide) as f32 * 12.0]);
+        let room = Room {
+            width: wide,
+            height: high,
+            data: cells.map(|[red, green]| [red, green, 100.0, 0.0]).collect(),
+        };
+        let size = (160_usize, 88_usize);
+        let mut rgba = vec![255_u8; size.0 * size.1 * 4];
+        let all_room = Matte::nothing();
+        let curve = curve(&Settings::default());
+        compose(&mut rgba, size, &all_room, &curve, Back::Blurred(&room));
+        let exact = |at: usize, to: usize, from: usize| {
+            let place = (at as f32 + 0.5) * from as f32 / to as f32 - 0.5;
+            place.clamp(0.0, (from - 1) as f32)
+        };
+        for (n, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (n % size.0, n / size.0);
+            let wanted = [
+                exact(x, size.0, wide) * 8.0,
+                exact(y, size.1, high) * 12.0,
+                100.0,
+            ];
+            for (got, wanted) in pixel.iter().zip(wanted) {
+                assert!(
+                    (f32::from(*got) - wanted).abs() <= 2.0,
+                    "{x} {y}: {pixel:?}"
+                );
+            }
+        }
     }
 }
