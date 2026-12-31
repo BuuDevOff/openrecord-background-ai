@@ -6,9 +6,8 @@ The plugin removes, blurs or replaces what is behind you, without a green
 screen. Everything is worked out on your computer: no picture leaves it, and the
 plugin never uses the network.
 
-> **No model yet.** The plugin needs a model that finds a person in a picture,
-> and none comes with it for now ([why](MODELS.md)). Without one it leaves the
-> picture as it is and a notification says so.
+The model that finds you is Selfie Segmentation by Google. It is made for one
+person in front of a wide camera, less than 4 metres away.
 
 ## Use it
 
@@ -40,13 +39,13 @@ written when the plugin first starts. Save it: the plugin follows within about
 | `smoothing` | 0 to 100 | how much a trembling edge is calmed. What moves is still followed at once |
 | `edges` | `true`, `false` | fit the mask to the edges of the picture |
 | `mode` | `"performance"`, `"balanced"`, `"quality"` | see below |
-| `inference-size` | 0, or 64 to 1024 | the long side, in pixels, of the picture the model is given. 0 leaves it to the mode. Only for a model that takes any size |
+| `inference-size` | 0, or 64 to 1024 | the long side, in pixels, of the picture the model is given. 0 leaves it to the mode. It changes nothing with the plugin's own model, which always sees 256 x 144 |
 
 | Mode | Masks a second, at most | The model rests | The mask is fitted at |
 |---|---|---|---|
-| `performance` | about 15 | 3 times as long as it worked | 256 pixels |
-| `balanced` | about 30 | as long as it worked | 384 pixels |
-| `quality` | about 60 | never | 512 pixels |
+| `performance` | 10: every third picture of a camera at 30 pictures a second | 3 times as long as it worked | 256 pixels |
+| `balanced` | 15: every other picture | as long as it worked | 384 pixels |
+| `quality` | 30: each picture | never | 512 pixels |
 
 Between two masks the last one is fitted to the new picture. When the picture
 hardly changes, the last mask is used again and the model does nothing.
@@ -62,11 +61,18 @@ hardly changes, the last mask is used again and the model does nothing.
 - After a change of settings, an image that does not move keeps its look until
   it is filtered again: take the filter off and put it back.
 
+## Another model
+
+Put `model.onnx` in the data folder, and beside it `model.json`, which says how to
+talk to it ([the fields](MODELS.md#modeljson)). The plugin uses it within about 2
+seconds if its own had failed, else the next time it starts to filter. Use one
+whose license allows it.
+
 ## Notifications
 
 | Text | What to do |
 |---|---|
-| No model: the data folder lacks a file | there is nothing you did wrong: see the top of this page |
+| The data folder holds a model without one of its files | you put another model there: add the file named, or take both away to have the plugin's own back |
 | The model cannot be used | the text in brackets says why. Replace the files: the plugin tries again by itself |
 | No background picture is set, or it cannot be read | check `picture`. The color is shown meanwhile |
 | `settings.json`: value not taken | the settings named keep their first value |

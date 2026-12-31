@@ -10,24 +10,24 @@
   "image": [
     {
       "url": "https://github.com/BuuDevOff/openrecord-background-ai/releases/download/v1.0.0/blur.png",
-      "alt": "A drawn person in a drawn room, which is blurred. The mask is the shape of the drawing, not the answer of a model."
+      "alt": "A drawn person in a drawn room, which is blurred. Made by the plugin, not retouched."
     },
     {
       "url": "https://github.com/BuuDevOff/openrecord-background-ai/releases/download/v1.0.0/picture.png",
-      "alt": "The same drawn person in front of a picture of hills. The mask is the shape of the drawing, not the answer of a model."
+      "alt": "The same drawn person in front of a picture of hills. Made by the plugin, not retouched."
     },
     {
       "url": "https://github.com/BuuDevOff/openrecord-background-ai/releases/download/v1.0.0/removed.png",
-      "alt": "The same drawn person with no background, shown on squares. The mask is the shape of the drawing, not the answer of a model."
+      "alt": "The same drawn person with no background, shown on squares. Made by the plugin, not retouched."
     }
   ],
   "contact": "contact@openrecord.studio",
   "file": "studio.openrecord.background-ai-1.0.0.orplugin",
   "category": "widget",
   "tags": ["webcam", "background", "blur", "green screen", "filter"],
-  "details": "Add the filter to your camera in Production.\n\n- Blurred room, a color, your own picture, or nothing\n- The edge is fitted to the picture and steadied\n- Performance, balanced and quality modes\n- No picture leaves your computer\n\nThe settings are in a file for now: the guide says where. A filter can fail or be late: do not count on it to hide something.",
+  "details": "Add the filter to your camera in Production.\n\n- Blurred room, a color, your own picture, or nothing\n- The edge is fitted to the picture and steadied\n- Performance, balanced and quality modes\n- No picture leaves your computer\n\nThe person is found by Selfie Segmentation, a model by Google under the Apache License 2.0. It is made for one person less than 4 metres from a wide camera.\n\nThe settings are in a file for now: the guide says where. A filter can fail or be late: do not count on it to hide something.",
   "local_details": {
-    "fr-FR": "Ajoutez le filtre à votre caméra dans Production.\n\n- Pièce floutée, une couleur, votre propre image, ou rien\n- Le contour est ajusté à l'image et stabilisé\n- Modes performance, équilibré et qualité\n- Aucune image ne quitte votre ordinateur\n\nLes réglages sont dans un fichier pour l'instant : le guide dit où. Un filtre peut échouer ou être en retard : ne comptez pas sur lui pour cacher quelque chose."
+    "fr-FR": "Ajoutez le filtre à votre caméra dans Production.\n\n- Pièce floutée, une couleur, votre propre image, ou rien\n- Le contour est ajusté à l'image et stabilisé\n- Modes performance, équilibré et qualité\n- Aucune image ne quitte votre ordinateur\n\nLa personne est trouvée par Selfie Segmentation, un modèle de Google sous licence Apache 2.0. Il est fait pour une seule personne à moins de 4 mètres d'une caméra en format large.\n\nLes réglages sont dans un fichier pour l'instant : le guide dit où. Un filtre peut échouer ou être en retard : ne comptez pas sur lui pour cacher quelque chose."
   },
   "news": "First version.",
   "local_news": { "fr-FR": "Première version." }

@@ -6,10 +6,8 @@ L'extension supprime, floute ou remplace ce qui est derrière vous, sans fond ve
 Tout est calculé sur votre ordinateur : aucune image n'en sort, et l'extension
 n'utilise jamais le réseau.
 
-> **Pas encore de modèle.** L'extension a besoin d'un modèle qui trouve une
-> personne dans une image, et aucun n'est fourni pour l'instant
-> ([pourquoi, en anglais](MODELS.md)). Sans modèle, elle laisse l'image telle quelle
-> et une notification le dit.
+Le modèle qui vous trouve est Selfie Segmentation, de Google. Il est fait pour une
+seule personne devant une caméra en format large, à moins de 4 mètres.
 
 ## L'utiliser
 
@@ -41,13 +39,13 @@ de l'extension. Enregistrez-le : elle suit en 2 secondes environ. Les réglages 
 | `smoothing` | 0 à 100 | calme un bord qui tremble. Ce qui bouge est toujours suivi aussitôt |
 | `edges` | `true`, `false` | ajuster le masque aux contours de l'image |
 | `mode` | `"performance"`, `"balanced"`, `"quality"` | voir plus bas |
-| `inference-size` | 0, ou 64 à 1024 | grand côté, en pixels, de l'image donnée au modèle. 0 laisse le mode choisir. Seulement pour un modèle qui accepte toutes les tailles |
+| `inference-size` | 0, ou 64 à 1024 | grand côté, en pixels, de l'image donnée au modèle. 0 laisse le mode choisir. Sans effet avec le modèle fourni, qui voit toujours 256 x 144 |
 
 | Mode | Masques par seconde, au plus | Le modèle se repose | Le masque est ajusté à |
 |---|---|---|---|
-| `performance` | environ 15 | 3 fois le temps de son travail | 256 pixels |
-| `balanced` | environ 30 | autant que son travail | 384 pixels |
-| `quality` | environ 60 | jamais | 512 pixels |
+| `performance` | 10 : une image sur trois d'une caméra à 30 images par seconde | 3 fois le temps de son travail | 256 pixels |
+| `balanced` | 15 : une image sur deux | autant que son travail | 384 pixels |
+| `quality` | 30 : chaque image | jamais | 512 pixels |
 
 Entre deux masques, le dernier est ajusté à la nouvelle image. Quand l'image ne
 change presque pas, le dernier masque ressert et le modèle ne fait rien.
@@ -63,11 +61,18 @@ change presque pas, le dernier masque ressert et le modèle ne fait rien.
 - Après un changement de réglage, une image fixe garde son aspect jusqu'à ce
   qu'elle soit filtrée de nouveau : enlevez le filtre et remettez-le.
 
+## Un autre modèle
+
+Mettez `model.onnx` dans le dossier de données, et à côté `model.json`, qui dit
+comment lui parler ([les champs, en anglais](MODELS.md#modeljson)). L'extension
+l'utilise en 2 secondes environ si le précédent avait échoué, sinon la prochaine
+fois qu'elle se met à filtrer. Prenez-en un dont la licence le permet.
+
 ## Notifications
 
 | Texte | Que faire |
 |---|---|
-| Pas de modèle : il manque un fichier | vous n'avez rien fait de mal : voir le haut de cette page |
+| Le dossier de données contient un modèle sans un de ses fichiers | vous y avez mis un autre modèle : ajoutez le fichier nommé, ou enlevez les deux pour retrouver celui de l'extension |
 | Le modèle est inutilisable | le texte entre parenthèses dit pourquoi. Remplacez les fichiers : l'extension réessaie d'elle-même |
 | Aucune image d'arrière-plan n'est réglée, ou elle est illisible | vérifiez `picture`. La couleur est affichée en attendant |
 | `settings.json` : valeur refusée | les réglages nommés gardent leur première valeur |
