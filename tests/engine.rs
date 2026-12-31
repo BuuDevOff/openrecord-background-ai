@@ -193,7 +193,7 @@ fn filter_one(filter: &mut Filter, time: u64) -> (Done, Vec<Notice>) {
     (done, filter.notices())
 }
 
-/// `model/reference.py` asked MediaPipe what the original file says of these
+/// MediaPipe was asked what the original file says of these
 /// pictures: a drawing of a person, plain shapes, and colors.
 #[test]
 fn the_model_says_what_the_original_does_in_googles_runtime() {

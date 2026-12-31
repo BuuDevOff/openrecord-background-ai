@@ -21,9 +21,9 @@ last layer: it is an operation of MediaPipe's own, `Convolution2DTransposeBias`.
 [`model/convert.py`](../model/convert.py) writes the same graph as ONNX, where that
 layer is a plain `ConvTranspose`. The weights are the same numbers, in 16 bits.
 
-**Checked.** [`model/reference.py`](../model/reference.py) asks MediaPipe 1.5.0,
-Google's own runtime, what the original says of a picture. The plugin's engine is
-held against it by a test, on the three pictures of `tests/reference`: a drawn
+**Checked.** MediaPipe 1.5.0, Google's own runtime, was asked once what the
+original says of a picture, and its answers are kept as masks. The plugin's engine
+is held against them by a test, on the three pictures of `tests/reference`: a drawn
 person, plain shapes and random colors. No picture of a real person was used.
 
 | Picture | Mean difference, of 1 | Largest |
@@ -35,23 +35,26 @@ person, plain shapes and random colors. No picture of a real person was used.
 On 2026-12-31, Google's storage gave for the original a length of 250,177 bytes and
 the MD5 `880c84cde97f80aa20d1b09d09c20113`, which are those of the file converted;
 `model/convert.py` run again on it gave the same ONNX file, byte for byte, and
-`model/reference.py` the same three masks.
+MediaPipe gave the same three masks.
 
 This says that the conversion is right. It says nothing of the quality on real
 people, which was not judged: that is for whoever uses the plugin to see with
 their own camera.
 
-The scripts ran in a Python 3.12 environment made for them, outside this
-repository. Nothing of it is in the plugin. What their packages say of their
+The script ran in a Python 3.12 environment made for it, outside this
+repository. Nothing of it is in the plugin. What its packages say of their
 licenses:
 
 | Script | Packages | Licenses |
 |---|---|---|
 | `convert.py` | numpy 2.6.0, tflite 2.18.0, flatbuffers, onnx 1.24.0, protobuf, ml_dtypes | BSD-3-Clause (numpy, with parts under 0BSD, MIT and CC0-1.0; protobuf), Apache-2.0 (the others) |
-| `reference.py` | mediapipe 1.5.0 and Pillow 13.0.0, and what mediapipe brings | Apache-2.0 (mediapipe, absl-py, ai-edge-litert, opencv-contrib-python), MIT-CMU (Pillow), and outside MIT, Apache and BSD: certifi (MPL-2.0), tqdm (MPL-2.0 and MIT), matplotlib (Python Software Foundation), typing_extensions (PSF-2.0) |
 
-So the conversion needs only packages under BSD and Apache licenses. The check
-against Google's runtime needs MediaPipe, which does not come without the last four.
+So the conversion needs only packages under BSD and Apache licenses. The script
+that asked MediaPipe for the masks is not kept here: MediaPipe does not come
+without packages under other licenses (MPL-2.0 and the Python Software
+Foundation's). To make the masks again, give MediaPipe's image segmenter the
+original file and each picture of `tests/reference`, and keep its confidence
+mask as an 8-bit picture.
 
 ## What it was chosen from
 
