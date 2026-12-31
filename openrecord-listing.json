@@ -1,0 +1,34 @@
+{
+  "title": "OR Background AI",
+  "author": "BuuDevOff",
+  "description": "Removes, blurs or replaces the background behind you, without a green screen, on your computer only.",
+  "local_description": {
+    "fr-FR": "Supprime, floute ou remplace l'arrière-plan derrière vous, sans fond vert, uniquement sur votre ordinateur."
+  },
+  "logo": "https://github.com/BuuDevOff/openrecord-background-ai/releases/download/v1.0.0/logo.png",
+  "banner": "https://github.com/BuuDevOff/openrecord-background-ai/releases/download/v1.0.0/banner.png",
+  "image": [
+    {
+      "url": "https://github.com/BuuDevOff/openrecord-background-ai/releases/download/v1.0.0/blur.png",
+      "alt": "A drawn person in a drawn room, which is blurred. The mask is the shape of the drawing, not the answer of a model."
+    },
+    {
+      "url": "https://github.com/BuuDevOff/openrecord-background-ai/releases/download/v1.0.0/picture.png",
+      "alt": "The same drawn person in front of a picture of hills. The mask is the shape of the drawing, not the answer of a model."
+    },
+    {
+      "url": "https://github.com/BuuDevOff/openrecord-background-ai/releases/download/v1.0.0/removed.png",
+      "alt": "The same drawn person with no background, shown on squares. The mask is the shape of the drawing, not the answer of a model."
+    }
+  ],
+  "contact": "contact@openrecord.studio",
+  "file": "studio.openrecord.background-ai-1.0.0.orplugin",
+  "category": "widget",
+  "tags": ["webcam", "background", "blur", "green screen", "filter"],
+  "details": "Add the filter to your camera in Production.\n\n- Blurred room, a color, your own picture, or nothing\n- The edge is fitted to the picture and steadied\n- Performance, balanced and quality modes\n- No picture leaves your computer\n\nThe settings are in a file for now: the guide says where. A filter can fail or be late: do not count on it to hide something.",
+  "local_details": {
+    "fr-FR": "Ajoutez le filtre à votre caméra dans Production.\n\n- Pièce floutée, une couleur, votre propre image, ou rien\n- Le contour est ajusté à l'image et stabilisé\n- Modes performance, équilibré et qualité\n- Aucune image ne quitte votre ordinateur\n\nLes réglages sont dans un fichier pour l'instant : le guide dit où. Un filtre peut échouer ou être en retard : ne comptez pas sur lui pour cacher quelque chose."
+  },
+  "news": "First version.",
+  "local_news": { "fr-FR": "Première version." }
+}

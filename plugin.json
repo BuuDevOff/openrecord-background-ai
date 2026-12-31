@@ -1,0 +1,12 @@
+{
+  "format": "openrecord.plugin",
+  "version": 1,
+  "id": "studio.openrecord.background-ai",
+  "name": "OR Background AI",
+  "plugin_version": "1.0.0",
+  "publisher": "OpenRecord",
+  "license": "MIT",
+  "kind": "media-process",
+  "host_api": "0.1.3",
+  "capabilities": ["video-filter", "notify"]
+}

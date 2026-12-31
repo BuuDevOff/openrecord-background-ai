@@ -1,0 +1,73 @@
+# OR Background AI: user guide
+
+[En français](guide.fr.md)
+
+The plugin removes, blurs or replaces what is behind you, without a green
+screen. Everything is worked out on your computer: no picture leaves it, and the
+plugin never uses the network.
+
+> **No model yet.** The plugin needs a model that finds a person in a picture,
+> and none comes with it for now ([why](MODELS.md)). Without one it leaves the
+> picture as it is and a notification says so.
+
+## Use it
+
+1. Install the plugin in **Settings > Plugins** and turn it on.
+2. In **Production**, pick your camera, and add **OR Background AI** to its
+   filters.
+3. Change the settings in the file below.
+
+It works on sources whose picture arrives in memory: a camera, an image, a
+video. A display or a window captured on the graphics card cannot be filtered,
+and the inspector of OpenRecord says so.
+
+## Settings
+
+OpenRecord cannot show the settings of such a filter yet. They are in
+`settings.json`, in the data folder of the plugin: **Settings > Plugins > Open
+plugins folder**, then `data/studio.openrecord.background-ai`. The file is
+written when the plugin first starts. Save it: the plugin follows within about
+2 seconds. The settings are the same for every source.
+
+| Setting | Values | What it does |
+|---|---|---|
+| `background` | `"blur"`, `"transparent"`, `"color"`, `"picture"` | what is behind you. Transparent shows the scene below |
+| `blur` | 0 to 100 | how much the room is blurred |
+| `color` | `"#rrggbb"` | the color behind you |
+| `picture` | a file name | your picture: put it in the same folder, or write its whole path with `/`. PNG, JPEG or WebP. It fills the picture and is cut to its shape |
+| `sensitivity` | 0 to 100 | higher keeps more of what is in doubt. Raise it when a part of you goes, lower it when a part of the room stays |
+| `feather` | 0 to 100 | how soft the edge is |
+| `smoothing` | 0 to 100 | how much a trembling edge is calmed. What moves is still followed at once |
+| `edges` | `true`, `false` | fit the mask to the edges of the picture |
+| `mode` | `"performance"`, `"balanced"`, `"quality"` | see below |
+| `inference-size` | 0, or 64 to 1024 | the long side, in pixels, of the picture the model is given. 0 leaves it to the mode. Only for a model that takes any size |
+
+| Mode | Masks a second, at most | The model rests | The mask is fitted at |
+|---|---|---|---|
+| `performance` | about 15 | 3 times as long as it worked | 256 pixels |
+| `balanced` | about 30 | as long as it worked | 384 pixels |
+| `quality` | about 60 | never | 512 pixels |
+
+Between two masks the last one is fitted to the new picture. When the picture
+hardly changes, the last mask is used again and the model does nothing.
+
+## Good to know
+
+- Until the first mask is there, everything is background: your room is not
+  shown while the model loads. OpenRecord itself may show the source without the
+  filter for a moment when it starts, when the plugin is slow, or when it stops.
+  **Do not count on this plugin to hide something that must not be seen.**
+- A person who has the same brightness as the wall behind them has a less exact
+  edge.
+- After a change of settings, an image that does not move keeps its look until
+  it is filtered again: take the filter off and put it back.
+
+## Notifications
+
+| Text | What to do |
+|---|---|
+| No model is installed | there is nothing you did wrong: see the top of this page |
+| The model cannot be used | the text in brackets says why. Replace the files: the plugin tries again by itself |
+| No background picture is set, or it cannot be read | check `picture`. The color is shown meanwhile |
+| `settings.json`: value not taken | the settings named keep their first value |
+| `settings.json` cannot be read | a comma or a quote is missing. Delete the file and restart the plugin to have a new one |
