@@ -23,7 +23,7 @@
   ],
   "contact": "contact@openrecord.studio",
   "file": "studio.openrecord.background-ai-1.0.0.orplugin",
-  "category": "widget",
+  "category": "video-filter",
   "tags": ["webcam", "background", "blur", "green-screen", "filter"],
   "details": "Add the filter to your camera in Production.\n\n- Blurred room, a color, your own picture, or nothing\n- The edge is fitted to the picture and steadied\n- Performance, balanced and quality modes\n- No picture leaves your computer\n\nThe person is found by Selfie Segmentation, a model by Google under the Apache License 2.0. It is made for one person less than 4 metres from a wide camera.\n\nThe settings are in a file for now: the guide says where. A filter can fail or be late: do not count on it to hide something.",
   "local_details": {
