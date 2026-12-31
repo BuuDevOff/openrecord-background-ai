@@ -459,7 +459,11 @@ mod tests {
                 .map(|p| luma(p[0], p[1], p[2]))
                 .collect();
             let masks = matte.at(&luma, SIZE);
-            let pixels = picture.as_chunks::<4>().0.iter().zip(drawn.as_chunks::<4>().0);
+            let pixels = picture
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(drawn.as_chunks::<4>().0);
             for ((from, to), mask) in pixels.zip(masks) {
                 let kept = f32::from(curve[usize::from(byte(mask * 255.0))]) / 255.0;
                 for (n, color) in [9.0, 99.0, 199.0].into_iter().enumerate() {

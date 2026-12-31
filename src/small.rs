@@ -33,10 +33,10 @@ impl Rgb {
         let columns = places(width, to.0);
         let rows = places(height, to.1);
         let mut data = Vec::with_capacity(to.0 * to.1 * 3);
-        for row in rows.chunks_exact(SAMPLES) {
+        for row in rows.as_chunks::<SAMPLES>().0 {
             let lines: [&[u8]; SAMPLES] =
                 std::array::from_fn(|n| &rgba[row[n] * width * 4..][..width * 4]);
-            for column in columns.chunks_exact(SAMPLES) {
+            for column in columns.as_chunks::<SAMPLES>().0 {
                 let mut sum = [0_u32; 3];
                 for line in lines {
                     for &x in column {

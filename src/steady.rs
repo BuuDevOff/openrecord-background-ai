@@ -27,10 +27,10 @@ pub struct Steady {
 }
 
 impl Steady {
-    /// Take `mask` in, the model's for the picture whose brightness is
-    /// `luma`, and leave the steadied one in its place. `smoothing` is 0 to
-    /// 1. Says whether both agree: while they do not, the same picture is
-    /// worth another round.
+    /// Take in `mask`, the model's for the picture whose brightness is `luma`,
+    /// and leave the steadied one in its place. `smoothing` is from 0 to one.
+    /// Says whether both agree: while they do not, the same picture is worth
+    /// another round.
     pub fn take(
         &mut self,
         mask: &mut [f32],

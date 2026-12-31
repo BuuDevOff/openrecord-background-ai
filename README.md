@@ -48,7 +48,35 @@ The model is loaded with the first source, and freed with the last.
 
 ## What it costs
 
-@@SPEED@@
+**Without a model**: this is the plugin's own work. The time of a model comes on
+top, on its own thread. Measured on 2026-12-31 on Windows 11 with
+`tests/speed.rs`, a release build and 290 pictures of a drawn person who moves,
+**while other builds kept the computer busy**: the 99th percentiles say more about
+them than about the plugin. In milliseconds, median and 99th percentile.
+
+What one picture takes on the thread that answers OpenRecord:
+
+| Mode | Background | 1280 x 720 | 1920 x 1080 |
+|---|---|---|---|
+| performance | transparent | 2.2 / 8.0 | 3.2 / 7.5 |
+| performance | color | 2.4 / 6.3 | 3.9 / 15.4 |
+| performance | picture | 2.3 / 4.9 | 4.1 / 17.2 |
+| performance | blur | 7.2 / 32.4 | 11.7 / 30.2 |
+| balanced | transparent | 3.1 / 29.0 | 4.8 / 13.1 |
+| balanced | color | 3.4 / 26.8 | 6.0 / 46.3 |
+| balanced | picture | 3.2 / 10.5 | 4.9 / 9.8 |
+| balanced | blur | 8.0 / 23.7 | 12.7 / 41.2 |
+| quality | transparent | 5.2 / 61.7 | 6.4 / 14.7 |
+| quality | color | 5.5 / 40.3 | 6.2 / 10.9 |
+| quality | picture | 5.0 / 30.1 | 6.1 / 9.9 |
+| quality | blur | 9.6 / 88.4 | 15.0 / 22.7 |
+
+What the thread of the model does around the model, for each mask: 1.4 / 3.4 in
+performance, 2.5 / 6.5 in balanced, 4.9 / 10.8 in quality.
+
+Not counted: the way from OpenRecord to the plugin and back, and the memory used,
+which was not measured. The program is a file of 28.6 MB, nearly all of it the
+engine.
 
 ## Limits
 
