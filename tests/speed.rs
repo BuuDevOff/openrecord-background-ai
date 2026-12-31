@@ -2,8 +2,10 @@
 //!
 //! cargo test --release --test speed -- --ignored --nocapture --test-threads 1
 
+#[cfg(windows)]
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,6 +14,7 @@ use background_ai::filter::Filter;
 use background_ai::model::{ModelFolder, ModelSource};
 use background_ai::settings::{Background, Mode, Settings};
 use background_ai::small::Rgb;
+#[cfg(windows)]
 use openrecord_plugin_kit::protocol::{
     read_frame, write_frame, write_frame_with, HostMessage, PluginMessage,
 };
